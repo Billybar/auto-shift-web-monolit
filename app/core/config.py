@@ -5,6 +5,7 @@ constants instead of calling os.getenv themselves. Required settings fail here, 
 """
 
 import os
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
@@ -36,6 +37,10 @@ ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "90"))
 # SECRET_KEY. Changing the key makes the saved passwords unreadable, and the schedulers have to connect
 # their accounts again.
 EXTERNAL_CREDENTIALS_KEY = os.getenv("EXTERNAL_CREDENTIALS_KEY", "")
+
+# Yalam drops connections from outside Israel, so a server abroad reaches it through an Israeli forward
+# proxy: http://user:pass@<host>:<port>. Only the Yalam calls use it. Empty: connect directly.
+YALAM_PROXY_URL = os.getenv("YALAM_PROXY_URL", "")
 
 # SMTP and Email configurations
 SMTP_SERVER = os.getenv("SMTP_SERVER", "mail.your-server.de")
@@ -80,3 +85,20 @@ def _check_credentials_key(key: str, environment: str, demo_mode: bool) -> None:
 
 
 _check_credentials_key(EXTERNAL_CREDENTIALS_KEY, ENVIRONMENT, DEMO_MODE)
+
+
+def _check_proxy_url(url: str) -> None:
+    """Refuses a YALAM_PROXY_URL that isn't an http(s) URL with a host. The message never echoes the URL, which holds a password."""
+    if not url:
+        return
+    try:
+        parts = urlsplit(url)
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname)
+        parts.port  # raises ValueError for a port that isn't a number
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError("YALAM_PROXY_URL must look like http://user:pass@host:port (see .env.example)")
+
+
+_check_proxy_url(YALAM_PROXY_URL)

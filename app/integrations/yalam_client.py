@@ -6,6 +6,10 @@ httpx client between calls.
 Failures become AppErrors the scheduler can act on: a wrong login, a login with two-factor
 authentication (it needs a code the server can't type), or Yalam not answering as expected.
 Passwords, cookies and response bodies are never logged.
+
+Yalam drops connections from outside Israel, so with YALAM_PROXY_URL set every call goes through that
+Israeli forward proxy (HTTPS through CONNECT, so the proxy never sees the traffic). The URL holds the
+proxy's password and is never logged.
 """
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +19,7 @@ from typing import Any, List, Optional
 
 import httpx
 
+from app.core import config
 from app.core.enums import ErrorCode
 from app.core.errors import AppError
 
@@ -63,9 +68,14 @@ class YalamClient:
     """One Yalam session. Use it as a context manager, and call login() first."""
 
     def __init__(self, transport: Optional[httpx.BaseTransport] = None, base_url: str = BASE_URL) -> None:
+        # A proxy would route around the given transport (the tests' fake Yalam), so it applies only without one.
+        # trust_env off: the setting is the one switch, and a host-wide HTTPS_PROXY never reroutes Yalam.
+        proxy = (config.YALAM_PROXY_URL or None) if transport is None else None
         self._http = httpx.Client(
             base_url=base_url,
             transport=transport,
+            proxy=proxy,
+            trust_env=False,
             timeout=TIMEOUT_SECONDS,
             headers={"Accept": "application/json", "User-Agent": "AutoShift"},
         )

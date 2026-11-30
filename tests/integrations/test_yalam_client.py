@@ -5,6 +5,7 @@ import pytest
 
 from app.core.enums import ErrorCode
 from app.core.errors import AppError
+from app.integrations import yalam_client
 from app.integrations.yalam_client import YalamClient, YalamUnit, YalamUnitOption
 from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam
 
@@ -100,3 +101,35 @@ def test_network_errors_and_unexpected_answers_fail_to_fetch():
 def test_a_server_error_on_login_fails_to_fetch():
     with YalamClient(transport=httpx.MockTransport(lambda request: httpx.Response(503, text="down"))) as client:
         assert _error_code(lambda: client.login(USERNAME, PASSWORD)) == ErrorCode.EXTERNAL_FETCH_FAILED
+
+
+def test_the_proxy_setting_routes_every_call_and_the_host_env_is_ignored(monkeypatch):
+    built = {}
+    monkeypatch.setattr(yalam_client.config, "YALAM_PROXY_URL", "http://user:secret@1.2.3.4:8888")
+    monkeypatch.setattr(yalam_client.httpx, "Client", lambda **kwargs: built.update(kwargs))
+
+    YalamClient()
+
+    assert built["proxy"] == "http://user:secret@1.2.3.4:8888"
+    assert built["trust_env"] is False
+
+
+def test_without_the_setting_calls_go_direct(monkeypatch):
+    built = {}
+    monkeypatch.setattr(yalam_client.config, "YALAM_PROXY_URL", "")
+    monkeypatch.setattr(yalam_client.httpx, "Client", lambda **kwargs: built.update(kwargs))
+
+    YalamClient()
+
+    assert built["proxy"] is None
+
+
+def test_a_given_transport_is_kept_even_with_a_proxy_set(monkeypatch):
+    # httpx would send through the proxy and skip the transport, so the fake Yalam would never answer
+    monkeypatch.setattr(yalam_client.config, "YALAM_PROXY_URL", "http://user:secret@127.0.0.1:9")
+    yalam = FakeYalam()
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+
+    assert yalam.requests_to("/login")
