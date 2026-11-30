@@ -20,6 +20,7 @@ from app.core import config
 from app.core.enums import ConstraintType, RoleEnum, SoftPreference
 from app.core.models import (
     Assignment, Client, ConstraintGroup, Employee, EmployeeDefaultConstraint, EmployeePosition, EmployeeSettings,
+    ExternalAccount,
     Location, LocationWeights,
     Organization, Position, ScheduleWeek, ShiftDefinition, ShiftDemand, ShiftDemandOverride, User, WeeklyConstraint,
     WeeklyNote, user_clients_association, user_locations_association,
@@ -306,6 +307,7 @@ def delete_sandbox(db: Session, org_id: int) -> None:
         user_clients_association.c.user_id.in_(user_ids),
         user_clients_association.c.client_id.in_(client_ids),
     )))
+    db.execute(delete(ExternalAccount).where(ExternalAccount.user_id.in_(user_ids)))
     db.execute(delete(User).where(User.id.in_(user_ids)))
     db.execute(delete(Employee).where(Employee.id.in_(employee_ids)))
     for model in (ShiftDemandOverride, ShiftDemand):

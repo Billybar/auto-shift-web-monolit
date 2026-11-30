@@ -63,6 +63,7 @@ const MESSAGES_BY_CODE: Record<ErrorCode, string | ((params: Record<string, unkn
     import_unreadable_file: 'לא ניתן היה לקרוא את הקובץ. בחר אותו שוב ונסה שוב.',
     import_unsupported_encoding: 'קידוד הקובץ אינו נתמך. ייצא את הקובץ מחדש מהמערכת החיצונית ונסה שוב.',
     import_source_not_supported: 'ייבוא ממקור זה עדיין לא נתמך.',
+    import_source_not_detected: 'לא זוהה מאיזו מערכת יוצא הקובץ. בחר את מקור הנתונים ידנית ונסה שוב.',
     import_no_shift_definitions: 'לא הוגדרו משמרות לאתר זה. הגדר משמרות לפני ייבוא אילוצים.',
     import_parse_failed: (params) =>
         `הקובץ לא זוהה כקובץ אילוצים של ${SOURCE_NAMES[String(params.source)] ?? 'המערכת שנבחרה'}. ודא שבחרת את מקור הנתונים הנכון.`,
@@ -80,6 +81,12 @@ const MESSAGES_BY_CODE: Record<ErrorCode, string | ((params: Record<string, unkn
     user_scope_invalid: 'ההרשאות שנבחרו אינן תקינות. למנהל ולסדרן יש לבחור ארגון ולפחות לקוח או אתר אחד מאותו ארגון.',
     user_self_change_forbidden: 'לא ניתן למחוק את החשבון שלך או לשנות את ההרשאה שלך.',
     user_linked_to_employee: 'המשתמש מקושר לעובד. יש למחוק אותו דרך ניהול עובדים.',
+    external_account_missing: 'אין חשבון Yalam שמור, או שלא ניתן לקרוא אותו. חבר את החשבון מחדש.',
+    external_login_failed: 'Yalam לא קיבלה את שם המשתמש או הסיסמה. בדוק אותם ונסה שוב.',
+    external_two_factor: 'בחשבון ה-Yalam הזה מופעל אימות דו-שלבי, ולכן לא ניתן לסנכרן אותו אוטומטית. השתמש בהעלאת קובץ.',
+    external_fetch_failed: 'לא התקבלו נתונים מ-Yalam. נסה שוב בעוד מספר דקות.',
+    external_unit_not_set: 'יש לבחור את היחידה ב-Yalam שממנה האתר מסנכרן אילוצים.',
+    external_rate_limited: 'בוצעו יותר מדי התחברויות ל-Yalam. נסה שוב בעוד כרבע שעה.',
 };
 
 const kindFromStatus = (status: number): AppErrorKind => {

@@ -1,7 +1,7 @@
 // src/api/locations.ts
 import { apiClient } from './client';
 import { UserRole } from '@/types';
-import type { DemandTemplate, DemandTemplateCell, LocationData, LocationWeights } from '@/types';
+import type { DemandTemplate, DemandTemplateCell, LocationData, LocationWeights, YalamUnit } from '@/types';
 
 /**
  * The locations the user can pick in the header. Staff get the server's scoped list (it includes the
@@ -45,5 +45,11 @@ export const getDemandTemplate = async (locationId: number): Promise<DemandTempl
  */
 export const updateDemandTemplate = async (locationId: number, cells: DemandTemplateCell[]): Promise<DemandTemplate> => {
     const response = await apiClient.put<DemandTemplate>(`/api/locations/${locationId}/demand-template`, { cells });
+    return response.data;
+};
+
+/** Sets the Yalam unit whose constraints the location's sync imports. */
+export const setLocationYalamUnit = async (locationId: number, unit: YalamUnit): Promise<LocationData> => {
+    const response = await apiClient.put<LocationData>(`/api/locations/${locationId}/yalam-unit`, unit);
     return response.data;
 };

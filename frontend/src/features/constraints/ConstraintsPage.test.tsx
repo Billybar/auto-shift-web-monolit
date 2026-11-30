@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getDefaultConstraints, getEmployeeConstraints } from '@/api/constraints';
 import { getConstraintGroups } from '@/api/constraintGroups';
+import { getDemoStatus } from '@/api/demo';
 import { getShiftDefinitions } from '@/api/shiftDefinitions';
 import { testConstraintGroup, testShift, testUser } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/renderWithProviders';
@@ -20,6 +21,11 @@ vi.mock('@/api/shiftDefinitions', async (importOriginal) => ({
     getShiftDefinitions: vi.fn(),
 }));
 
+vi.mock('@/api/demo', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/demo')>()),
+    getDemoStatus: vi.fn(),
+}));
+
 vi.mock('@/api/constraintGroups', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/constraintGroups')>()),
     getConstraintGroups: vi.fn(),
@@ -33,6 +39,7 @@ describe('ConstraintsPage', () => {
         vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 1, constraints: [] });
         vi.mocked(getShiftDefinitions).mockResolvedValue([testShift(1)]);
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(1)]);
+        vi.mocked(getDemoStatus).mockResolvedValue({ enabled: false, sandbox_ttl_hours: 0 });
     });
 
     it("shows the signed-in user's own board", async () => {
@@ -55,6 +62,14 @@ describe('ConstraintsPage', () => {
         renderWithProviders(<ConstraintsPage />, { locationId: '' });
 
         expect(screen.getByRole('button', { name: IMPORT })).toBeDisabled();
+    });
+
+    it("doesn't offer the import on the public demo", async () => {
+        vi.mocked(getDemoStatus).mockResolvedValue({ enabled: true, sandbox_ttl_hours: 24 });
+        renderWithProviders(<ConstraintsPage />);
+
+        await waitFor(() => expect(getDemoStatus).toHaveBeenCalled());
+        await waitFor(() => expect(screen.queryByRole('button', { name: IMPORT })).not.toBeInTheDocument());
     });
 
     it("doesn't offer the import to an employee", () => {

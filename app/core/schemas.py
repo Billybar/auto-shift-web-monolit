@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator, mo
 from typing import Annotated, Any, List, Literal, Optional, Union
 from datetime import date, datetime
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR
-from app.core.enums import ConstraintType, RoleEnum, ShiftCategory, SoftPreference
+from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, SoftPreference
 from app.core.shift_timing import normalize_clock
 
 
@@ -166,6 +166,10 @@ class LocationCreate(LocationBase):
 
 class LocationResponse(LocationBase):
     id: int
+    # The Yalam unit the constraints sync imports (all three or none; see PUT /{id}/yalam-unit)
+    yalam_customer_id: Optional[int] = None
+    yalam_branch_id: Optional[int] = None
+    yalam_comp_id: Optional[int] = None
     # Embed weights directly into the location response
     weights: Optional["LocationWeightsResponse"] = None
     model_config = ConfigDict(from_attributes=True)
@@ -622,6 +626,51 @@ class ConstraintSubmissionStatusResponse(BaseModel):
     """Employees of the location whose week isn't submitted yet (it shows their defaults)."""
     week_start: date
     pending_employee_ids: List[int]
+
+class ImportConstraintsResponse(BaseModel):
+    """Outcome of a constraints import from an external system's export."""
+    status: Literal["success"]
+    # The system the file came from: as chosen, or detected from the HTML
+    source: ConstraintSource
+    processed_employees_count: int
+    imported_notes_count: int
+    # External IDs found in the file that no employee in this location is linked to
+    missing_employees_ids: List[str]
+
+class ImportSyncRequest(BaseModel):
+    """Syncs one week of constraints from an external system, with the user's saved login."""
+    source: ConstraintSource
+    location_id: int
+    # Any date of the week; the week starts on its Sunday
+    start_of_week: date
+
+# =======================
+# External system accounts (the constraints sync)
+# =======================
+class ExternalAccountSave(BaseModel):
+    """A login to an external system. Checked by signing in before it is saved."""
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+
+class ExternalAccountResponse(BaseModel):
+    """A saved login. The password is never returned."""
+    source: ConstraintSource
+    username: str
+    last_synced_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+class YalamUnitIds(BaseModel):
+    """A Yalam unit by its ids in Yalam: customer, branch and company."""
+    customer_id: int = Field(gt=0)
+    branch_id: int = Field(gt=0)
+    comp_id: int = Field(gt=0)
+
+class YalamUnitOptionResponse(YalamUnitIds):
+    """A unit the saved Yalam login can see, with its names."""
+    customer_name: str
+    branch_name: str
+    comp_name: str
 
 # =======================
 # Authentication & Tokens

@@ -2,7 +2,7 @@ import logging
 from datetime import date, timedelta
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from app.core import shift_timing
 from app.core.models import Employee, WeeklyConstraint, ShiftDefinition
@@ -12,6 +12,7 @@ from app.services import default_constraints_service
 
 from app.parsers.yalam_parser import parse_yalam_html
 from app.parsers.mishmarot_parser import parse_mishmarot_html, parse_mishmarot_notes
+from app.parsers.source_detection import detect_source
 
 
 # ===== Initialize the logger for this specific module  ======
@@ -133,17 +134,45 @@ def _apply_constraints_to_db(
     db.flush()
 
 
+# Exports are usually Windows-1255, not UTF-8; tried in this order
+_HTML_ENCODINGS = ('utf-8-sig', 'utf-8', 'windows-1255', 'iso-8859-8')
+
+
+def decode_html_bytes(content: bytes) -> str:
+    """Decodes a raw constraints export, falling back through the encodings the external systems use."""
+    for encoding in _HTML_ENCODINGS:
+        try:
+            return content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+
+    raise AppError(
+        ErrorCode.IMPORT_UNSUPPORTED_ENCODING,
+        "Failed to decode file. Unsupported text encoding.",
+        status_code=400,
+    )
+
+
 def process_external_constraints(
         db: Session,
         html_content: str,
-        source: ConstraintSource,
+        source: Optional[ConstraintSource],
         start_of_week: date,
         location_id: int
 ) -> dict:
     """
     Routes the HTML content to the appropriate parser, cross-references
     extracted IDs with the database, and writes the constraints. Flushes; the caller commits.
+    With no source, it is detected from the HTML; the result names the source used.
     """
+    if source is None:
+        source = detect_source(html_content)
+        if source is None:
+            raise AppError(
+                ErrorCode.IMPORT_SOURCE_NOT_DETECTED,
+                "Could not tell which system the file was exported from",
+                status_code=400,
+            )
 
     # Log the start of the process
     logger.info(
@@ -173,6 +202,23 @@ def process_external_constraints(
             params={"source": source.value},
         ) from e
 
+    return import_parsed_constraints(db, source, parsed_data, parsed_notes, start_of_week, location_id)
+
+
+def import_parsed_constraints(
+        db: Session,
+        source: ConstraintSource,
+        parsed_data: Dict[str, List[Tuple]],
+        parsed_notes: Optional[Dict[str, Optional[str]]],
+        start_of_week: date,
+        location_id: int,
+) -> dict:
+    """
+    Writes constraints already read from an external system (a parsed export, or the Yalam sync):
+    matches each external employee ID to an employee of the location and replaces their week.
+    `parsed_data` maps external ID -> [(day_index, shift_slot[, constraint_type])]; `parsed_notes`, when
+    given, maps external ID -> weekly note. Flushes; the caller commits. Returns the import result.
+    """
     # 2. Fetch external-to-internal ID mapping based on the source
     ext_to_internal_map = {}
 
@@ -239,6 +285,7 @@ def process_external_constraints(
 
     return {
         "status": "success",
+        "source": source,
         "processed_employees_count": len(valid_constraints),
         "imported_notes_count": imported_notes_count,
         "missing_employees_ids": missing_employees

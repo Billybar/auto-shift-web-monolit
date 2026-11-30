@@ -1,6 +1,7 @@
 import logging
 from bs4 import BeautifulSoup
-from typing import Dict, List, Tuple
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Tuple
 
 from app.core.enums import ConstraintType
 
@@ -12,8 +13,14 @@ logger = logging.getLogger(__name__)
 # 2 = night (see constraints_import_service.SLOT_CATEGORIES). Other cells (e.g. a double shift) are skipped.
 TITLE_TO_SLOT = {"בוקר": 0, "צהריים": 1, "ערב": 2}
 
-# A cell's state is in its class; a cell without one means the employee can work
-CLASS_TO_TYPE = {"cant": ConstraintType.CANNOT_WORK, "want": ConstraintType.PREFER_TO}
+# A cell's state is in its class; a cell without one means the employee can work.
+# "fixed" is a permanent constraint ("אילוץ קבוע") and counts as cannot work. It is checked last, so a
+# cell that is both fixed and want (Yalam's "רוצה למרות קבוע") stays a preference.
+CLASS_TO_TYPE = {
+    "cant": ConstraintType.CANNOT_WORK,
+    "want": ConstraintType.PREFER_TO,
+    "fixed": ConstraintType.CANNOT_WORK,
+}
 
 
 def parse_yalam_html(html_content: str) -> Dict[str, List[Tuple[int, int, ConstraintType]]]:
@@ -62,4 +69,85 @@ def parse_yalam_html(html_content: str) -> Dict[str, List[Tuple[int, int, Constr
     constraints_count = sum(len(c) for c in employee_constraints.values())
     logger.info(f"Extracted {constraints_count} constraints for {len(employee_constraints)} employees.")
 
+    return employee_constraints
+
+
+# Yalam's JSON API (the sync, app/integrations/yalam_client.py) gives each mark as numbers:
+# a day 1-7 (Sunday to Saturday) and a time zone 1-3 (בוקר / צהריים / ערב), the slots above plus one.
+# A request is 2 = cannot work or 1 = wants to; Yalam draws type 3 as an empty cell, so it's skipped.
+REQUEST_TYPE_TO_TYPE = {2: ConstraintType.CANNOT_WORK, 1: ConstraintType.PREFER_TO}
+_SLOTS = range(3)
+
+
+def _slot_key(day_number, zone_number) -> Optional[Tuple[int, int]]:
+    """(day index, slot) from Yalam's 1-based numbers, or None when either is out of range."""
+    try:
+        day, slot = int(day_number) - 1, int(zone_number) - 1
+    except (TypeError, ValueError):
+        return None
+    return (day, slot) if 0 <= day <= 6 and slot in _SLOTS else None
+
+
+def _absent_days(absence: dict, start_of_week: date) -> List[int]:
+    """The day indexes of the week inside an absence (its start and end dates both count)."""
+    try:
+        first = date.fromisoformat(str(absence["StartDate"])[:10])
+        last = date.fromisoformat(str(absence["EndDate"])[:10])
+    except (KeyError, ValueError):
+        logger.warning("Skipped a Yalam absence without valid dates")
+        return []
+    return [day for day in range(7) if first <= start_of_week + timedelta(days=day) <= last]
+
+
+def parse_yalam_json(
+        employees: List[dict], absences: List[dict], start_of_week: date
+) -> Dict[str, List[Tuple[int, int, ConstraintType]]]:
+    """
+    Turns Yalam's constraints-overview and absences answers for the week of start_of_week into the
+    same mapping parse_yalam_html returns: employee code -> [(day_index, shift_slot, constraint_type)].
+    Like the table Yalam draws:
+    - a fixed constraint ("אילוץ קבוע") is cannot work, unless the employee asked to work that slot
+      anyway ("רוצה למרות קבוע");
+    - an absence (vacation, reserve duty) is cannot work on every slot of its days.
+    """
+    slots_by_code: Dict[str, Dict[Tuple[int, int], ConstraintType]] = {}
+    code_by_emp_id: Dict[object, str] = {}
+
+    for employee in employees:
+        code = str(employee.get("Code") or "").strip()
+        # Any code is kept, even a non-numeric one: it then matches an employee's yalam_id, or is
+        # reported as missing (the HTML parser's digit check skips header rows, which JSON has none of)
+        if not code:
+            continue
+        code_by_emp_id[employee.get("EmpUniqID")] = code
+        slots = slots_by_code.setdefault(code, {})
+
+        for fixed in employee.get("fixed") or []:
+            key = _slot_key(fixed.get("dayType"), fixed.get("timeZone"))
+            if key and slots.get(key) is None:
+                slots[key] = ConstraintType.CANNOT_WORK
+
+        requested: Dict[Tuple[int, int], ConstraintType] = {}
+        for request in employee.get("requests") or []:
+            constraint_type = REQUEST_TYPE_TO_TYPE.get(request.get("requestType"))
+            key = _slot_key(request.get("dayIndex"), request.get("timeZone"))
+            if constraint_type and key and requested.get(key) != ConstraintType.CANNOT_WORK:
+                requested[key] = constraint_type
+        # A request replaces the fixed constraint of its slot
+        slots.update(requested)
+
+    for absence in absences:
+        code = code_by_emp_id.get(absence.get("EmpUniqID"))
+        if code is None:
+            continue  # Not one of this unit's employees
+        for day in _absent_days(absence, start_of_week):
+            for slot in _SLOTS:
+                slots_by_code[code][(day, slot)] = ConstraintType.CANNOT_WORK
+
+    employee_constraints = {
+        code: [(day, slot, constraint_type) for (day, slot), constraint_type in sorted(slots.items())]
+        for code, slots in slots_by_code.items()
+    }
+    constraints_count = sum(len(c) for c in employee_constraints.values())
+    logger.info(f"Extracted {constraints_count} constraints for {len(employee_constraints)} employees from Yalam.")
     return employee_constraints

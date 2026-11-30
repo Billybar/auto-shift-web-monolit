@@ -5,6 +5,7 @@ import type {
     DefaultConstraint,
     DefaultConstraintsResponse,
     ImportConstraintsResult,
+    ImportSource,
     SyncConstraintsPayload,
     SyncConstraintsResponse,
     WeeklyDataResponse,
@@ -77,14 +78,15 @@ export const getConstraintSubmissionStatus = async (
 // --- HTML File Import ---
 export const importConstraintsFromHtml = async (
     file: File,
-    source: string,
+    // null lets the backend detect the source from the file
+    source: ImportSource | null,
     startOfWeek: string,
     locationId: number
 ): Promise<ImportConstraintsResult> => {
     // Construct FormData for multipart/form-data upload
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('source', source);
+    if (source) formData.append('source', source);
     formData.append('start_of_week', startOfWeek);
     formData.append('location_id', locationId.toString());
 
@@ -97,5 +99,21 @@ export const importConstraintsFromHtml = async (
         timeout: 120_000
     });
     
+    return response.data;
+};
+
+// --- Sync from an external system (no file) ---
+/** Imports the week of startOfWeek straight from the system, with the user's saved login. */
+export const syncConstraintsFromSource = async (
+    source: ImportSource,
+    startOfWeek: string,
+    locationId: number
+): Promise<ImportConstraintsResult> => {
+    const response = await apiClient.post<ImportConstraintsResult>(
+        '/api/constraints/import-sync',
+        { source, location_id: locationId, start_of_week: startOfWeek },
+        // The server signs in to the system and reads the week before answering
+        { timeout: 90_000 }
+    );
     return response.data;
 };

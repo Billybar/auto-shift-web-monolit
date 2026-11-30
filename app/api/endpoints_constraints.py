@@ -8,11 +8,11 @@ from datetime import date, timedelta
 
 from app.core import models, schemas, shift_timing
 from app.core.database import get_db
-from app.api.dependencies import get_current_user, get_current_scheduler_user
+from app.api.dependencies import get_current_user, get_current_scheduler_user, require_not_demo
 from app.api.access import AccessScope, ensure_location_access
 from app.core.enums import ConstraintSource, ErrorCode
 from app.core.errors import AppError
-from app.services import constraints_import_service, default_constraints_service
+from app.services import constraints_import_service, constraints_sync_service, default_constraints_service
 
 logger = logging.getLogger(__name__)
 
@@ -340,9 +340,12 @@ def read_submission_status(
     )
 
 
-@router.post("/import-html", status_code=status.HTTP_200_OK)
+@router.post(
+    "/import-html", status_code=status.HTTP_200_OK, response_model=schemas.ImportConstraintsResponse,
+    dependencies=[Depends(require_not_demo)],  # The demo has no constraints import
+)
 async def import_constraints_from_html(
-    source: ConstraintSource = Form(...),
+    source: Optional[ConstraintSource] = Form(None),  # Detected from the file when left out
     start_of_week: date = Form(...),  # Turns the file's weekdays into dates
     location_id: int = Form(...),     # The location whose shifts and employees the file is matched to
     file: UploadFile = File(...),
@@ -378,24 +381,9 @@ async def import_constraints_from_html(
         ) from e
 
     # Step 2: Decode bytes to string with encoding fallback
-    # (Mishmarot/Yalam files are usually Windows-1255, not UTF-8)
-    html_content = None
-    for enc in ('utf-8-sig', 'utf-8', 'windows-1255', 'iso-8859-8'):
-        try:
-            html_content = content.decode(enc)
-            #logger.info(f"Decoded uploaded HTML using '{enc}' encoding.")
-            break
-        except UnicodeDecodeError:
-            continue
+    html_content = constraints_import_service.decode_html_bytes(content)
 
-    if html_content is None:
-        raise AppError(
-            ErrorCode.IMPORT_UNSUPPORTED_ENCODING,
-            "Failed to decode file. Unsupported text encoding.",
-            status_code=status.HTTP_400_BAD_REQUEST,
-        )
-
-    # 3. Call the service layer with the additional parameters
+    # 3. Call the service layer with the additional parameters (it detects a missing source)
     result = constraints_import_service.process_external_constraints(
         db=db,
         html_content=html_content,
@@ -405,4 +393,28 @@ async def import_constraints_from_html(
     )
     db.commit()
 
+    return result
+
+
+@router.post(
+    "/import-sync", status_code=status.HTTP_200_OK, response_model=schemas.ImportConstraintsResponse,
+    dependencies=[Depends(require_not_demo)],  # The demo has no constraints import
+)
+def import_constraints_from_sync(
+    request: schemas.ImportSyncRequest,
+    db: Session = Depends(get_db),
+    # Guard: the same roles as the file import
+    current_user: models.User = Depends(get_current_scheduler_user)
+):
+    """
+    Imports a week of constraints straight from the external system (Yalam), with the user's saved
+    login and the location's Yalam unit; no exported file. Answers like the file import.
+    """
+    ensure_location_access(db, current_user, request.location_id)
+    location = db.get(models.Location, request.location_id)
+
+    result = constraints_sync_service.sync_week(
+        db, current_user, request.source, location, request.start_of_week
+    )
+    db.commit()
     return result

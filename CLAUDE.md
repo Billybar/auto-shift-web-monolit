@@ -19,6 +19,7 @@ The backend uses a CP-SAT solver to generate weekly schedules from employee cons
 - Google OR-Tools CP-SAT for the scheduling engine
 - Auth: PyJWT, and passlib + bcrypt (`bcrypt==4.0.1` is pinned deliberately for passlib compatibility)
 - BeautifulSoup parses constraint exports from the external systems Yalam and Mishmarot
+- httpx talks to Yalam's web API for the constraints sync; `cryptography` (Fernet) encrypts the saved Yalam passwords
 - Password-reset OTP emails go out over SMTP
 
 **Web (`frontend/`)**
@@ -93,9 +94,10 @@ npm run e2e                                 # in frontend/: Playwright end-to-en
 | `app/core/errors.py` | `AppError` and its handler: failures a user can act on become `{"detail", "code", "params"}` responses |
 | `app/core/database.py` | Engine, `SessionLocal`, the `get_db` dependency |
 | `app/core/security.py`, `config.py` | Password hashing, JWT creation, env-based settings |
-| `app/services/` | Multi-step business logic as plain functions: `weekly_schedule_service` (DB → solver → DB), `employee_service` (an employee with their login), `constraints_import_service`, `auth_service` (OTP and email). Services flush; the endpoint commits once |
+| `app/services/` | Multi-step business logic as plain functions: `weekly_schedule_service` (DB → solver → DB), `employee_service` (an employee with their login), `constraints_import_service`, `constraints_sync_service` (a week straight from Yalam with the scheduler's saved login), `auth_service` (OTP and email). Services flush; the endpoint commits once |
 | `app/engine/` | `ShiftOptimizer` (CP-SAT model), `ConstraintManager` (hard and soft constraints, penalty objective), `EmployeeHistoricalState` (carryover from the previous week), typed inputs in `inputs.py` (`WeeklyConstraintInput`) |
-| `app/parsers/` | HTML parsers for Yalam and Mishmarot constraint exports |
+| `app/parsers/` | HTML parsers for Yalam and Mishmarot constraint exports, and `parse_yalam_json` for the sync |
+| `app/integrations/` | Clients of external systems' web APIs (`yalam_client`: login, units, a week's constraints and absences). They raise `AppError` (`EXTERNAL_*`) and never log passwords or cookies. A service ends its read transaction before calling one, so no DB connection waits on the external system |
 
 ### Domain model
 `Organization → Client → Location → { Employee (+ EmployeeSettings, EmployeeDefaultConstraint), ShiftDefinition → ShiftDemand, Assignment, WeeklyConstraint, WeeklyNote, LocationWeights }`
@@ -140,6 +142,7 @@ A public demo where every visitor gets a private, seeded sandbox with one click 
 - A lifespan task runs `purge_expired` every hour and deletes sandboxes older than `DEMO_SANDBOX_TTL_HOURS`. Most FKs have no `ON DELETE CASCADE`, so `delete_sandbox` deletes table by table in FK order. **A new table that references an organization, location, employee or user must be added to `delete_sandbox`.** `test_purge_deletes_every_row_of_expired_sandboxes` counts every table, but it only catches the gap when the sandbox or the test puts rows in the new table.
 - When you change the seeded data, auto-assign must still fill the whole week (`test_fresh_sandbox_gets_a_full_schedule`).
 - Abuse limits: `DEMO_MAX_SANDBOXES_PER_IP_PER_HOUR` and `DEMO_MAX_ACTIVE_SANDBOXES`, both answered with `AppError(DEMO_LIMIT_REACHED)` and 429. The per-IP limit is kept in memory and the cleanup runs in the app process, so both assume a single uvicorn process. The demo sits behind a Cloudflare Tunnel: its port is published on `127.0.0.1` only, and the per-IP limit reads the visitor's IP from `DEMO_CLIENT_IP_HEADER` (`CF-Connecting-IP`).
+- The demo has no constraints import (neither the file upload nor the Yalam sync): `require_not_demo` in `app/api/dependencies.py` makes `import-html`, `import-sync`, `/api/external-accounts/*` and `PUT /api/locations/{id}/yalam-unit` answer 404, and `ConstraintsPage` hides the import button. Otherwise any visitor could make the server sign in to Yalam with any login. Gate a new import route the same way.
 - Keep `SOLVER_NUM_WORKERS` at 8 on the demo. Below about 6 workers CP-SAT can't prove a schedule optimal, so every auto-assign runs for the full `SOLVER_MAX_SECONDS` instead of about 0.3 s.
 - The UI is Hebrew only. `docs/demo-walkthrough.md` is the English guide for visitors, linked from the README. It quotes Hebrew button labels, so update it when those screens change.
 
@@ -242,5 +245,5 @@ The same rule, with native channels. `Alert.alert` is the platform's confirm dia
 
 ## Known Gotchas (do not copy these patterns)
 - `app/ai/*`, `app/api/endpoint_ai.py`, and `app/tasks/celery_worker.py` are **empty placeholders**. They are not wired up, and there is no Celery or Redis service.
-- `app/core/config.py` is the only module that reads env vars; import its constants instead of calling `os.getenv`. It refuses to start without `DATABASE_URL` or `SECRET_KEY` (no fallback), so every compose file and test setup must provide one. `ALGORITHM` comes from env (default `HS256`, HMAC only). Token lifetime comes from `ACCESS_TOKEN_EXPIRE_DAYS` (default 90); clients renew it through `POST /api/auth/refresh` (sliding session), and bumping `User.token_version` revokes all of a user's tokens.
+- `app/core/config.py` is the only module that reads env vars; import its constants instead of calling `os.getenv`. It refuses to start without `DATABASE_URL` or `SECRET_KEY` (no fallback), so every compose file and test setup must provide one. With `ENVIRONMENT=production` (except the demo) it also refuses to start without `EXTERNAL_CREDENTIALS_KEY`, and anywhere it refuses a malformed one; elsewhere an empty key is derived from `SECRET_KEY`. `ALGORITHM` comes from env (default `HS256`, HMAC only). Token lifetime comes from `ACCESS_TOKEN_EXPIRE_DAYS` (default 90); clients renew it through `POST /api/auth/refresh` (sliding session), and bumping `User.token_version` revokes all of a user's tokens.
 - `eas update --environment <env>` **ignores `mobile/.env*`**: EAS CLI sets `EXPO_NO_DOTENV=1` and inlines only the variables stored on EAS. Set every `EXPO_PUBLIC_*` value an OTA update needs with `eas env:set`, or the bundle gets `undefined`.

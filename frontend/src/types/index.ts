@@ -235,6 +235,10 @@ export interface LocationData {
     name: string;
     client_id: number;
     weights?: Weights;
+    // The Yalam unit the constraints sync imports (all three or none)
+    yalam_customer_id?: number | null;
+    yalam_branch_id?: number | null;
+    yalam_comp_id?: number | null;
 }
 
 // --------------------------------
@@ -460,9 +464,35 @@ export interface LocationWeights {
     secondary_position: number;
     prefer_to: number;
 }
+// The external systems a constraints export comes from (backend ConstraintSource)
+export type ImportSource = 'yalam' | 'mishmarot';
+
+/** A saved login to an external system, for the constraints sync. The password never comes back. */
+export interface ExternalAccount {
+    source: ImportSource;
+    username: string;
+    last_synced_at: string | null;
+}
+
+/** A Yalam unit by its ids in Yalam. */
+export interface YalamUnit {
+    customer_id: number;
+    branch_id: number;
+    comp_id: number;
+}
+
+/** A unit the saved Yalam login can see, with its names. */
+export interface YalamUnitOption extends YalamUnit {
+    customer_name: string;
+    branch_name: string;
+    comp_name: string;
+}
+
 // Result of POST /api/constraints/import-html (constraints_import_service.process_external_constraints)
 export interface ImportConstraintsResult {
     status: 'success';
+    // As chosen, or detected from the file when no source was sent
+    source: ImportSource;
     processed_employees_count: number;
     imported_notes_count: number;
     // External IDs found in the file that no employee in this location is linked to
@@ -529,6 +559,7 @@ export type ErrorCode =
     | 'import_unreadable_file'
     | 'import_unsupported_encoding'
     | 'import_source_not_supported'
+    | 'import_source_not_detected'
     | 'import_no_shift_definitions'
     | 'import_parse_failed'
     | 'position_name_taken'
@@ -543,7 +574,13 @@ export type ErrorCode =
     | 'email_taken'
     | 'user_scope_invalid'
     | 'user_self_change_forbidden'
-    | 'user_linked_to_employee';
+    | 'user_linked_to_employee'
+    | 'external_account_missing'
+    | 'external_login_failed'
+    | 'external_two_factor'
+    | 'external_fetch_failed'
+    | 'external_unit_not_set'
+    | 'external_rate_limited';
 
 // Error body returned by the API. `detail` is a developer-facing string, or a list of
 // field errors for request validation (422). `code` and `params` come only with AppError.

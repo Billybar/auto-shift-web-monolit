@@ -19,7 +19,7 @@ from app.services import demo_service
 # Import Routers
 from app.api import endpoints_auth, endpoints_employees, endpoints_shift_definitions, endpoints_organizations, endpoints_clients, \
     endpoints_locations, endpoints_constraints, endpoints_assignments, endpoints_users, endpoints_positions, \
-    endpoints_constraint_groups, endpoints_demo
+    endpoints_constraint_groups, endpoints_demo, endpoints_external_accounts
 
 import logging
 
@@ -112,6 +112,7 @@ app.include_router(endpoints_users.router, prefix="/api/users", tags=["Users"])
 app.include_router(endpoints_positions.router, prefix="/api/positions", tags=["Positions"])
 app.include_router(endpoints_constraint_groups.router, prefix="/api/constraint-groups", tags=["Constraint Groups"])
 app.include_router(endpoints_demo.router, prefix="/api/demo", tags=["Demo"])
+app.include_router(endpoints_external_accounts.router, prefix="/api/external-accounts", tags=["External Accounts"])
 
 # --- 6. Health Check ---
 @app.get("/api/health") # This endpoint is used by the load balancer to check if the API is alive

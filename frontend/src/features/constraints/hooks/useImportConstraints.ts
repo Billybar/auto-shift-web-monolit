@@ -6,14 +6,22 @@ import { importConstraintsFromHtml } from '@/api/constraints';
 import { logError, toAppError } from '@/api/errors';
 import { upcomingSunday } from '@/lib/dates';
 import { notify } from '@/lib/notify';
-import type { ImportConstraintsResult } from '@/types';
+import type { ImportConstraintsResult, ImportSource } from '@/types';
 import { invalidateConstraintViews } from './constraintCaches';
 
 /** The systems a constraints export can come from; ids match the backend ConstraintSource enum. */
-export const IMPORT_SOURCES = [
+export const IMPORT_SOURCES: { id: ImportSource; name: string }[] = [
     { id: 'yalam', name: 'Yalam' },
     { id: 'mishmarot', name: 'Mishmarot' },
 ];
+
+/** The source choice that lets the backend detect the system from the file. */
+export const AUTO_SOURCE = '';
+export type SourceChoice = ImportSource | typeof AUTO_SOURCE;
+
+/** The display name of a source. */
+export const sourceName = (source: ImportSource): string =>
+    IMPORT_SOURCES.find(src => src.id === source)?.name ?? source;
 
 /** Why a file can't be imported, or null for an HTML export. */
 export const htmlFileError = (file: File): string | null => {
@@ -21,37 +29,37 @@ export const htmlFileError = (file: File): string | null => {
     return name.endsWith('.html') || name.endsWith('.htm') ? null : 'יש לבחור קובץ HTML (סיומת ‎.html או ‎.htm).';
 };
 
-// Nothing the user must read: every employee in the file was found and updated
-const isClean = (result: ImportConstraintsResult): boolean =>
+// Nothing the user must read: every employee in the file (or the sync) was found and updated
+export const isCleanImport = (result: ImportConstraintsResult): boolean =>
     result.processed_employees_count > 0 && result.missing_employees_ids.length === 0;
 
 interface ImportRequest {
     file: File;
-    source: string;
+    source: SourceChoice;
     weekStart: string;
 }
 
 /**
- * The constraints import form: an HTML export from an external system, its source, and the week it
- * covers (the upcoming Sunday by default). A clean import shows a toast; one that needs explaining
+ * The constraints import form: an HTML export from an external system, its source (detected from the
+ * file by default), and the week it covers (the upcoming Sunday by default). A clean import shows a toast; one that needs explaining
  * (unlinked employees, or nobody found) is kept as `result`. Any import that updated employees
  * refreshes every cached view of constraints. Mount it once per opening, since it starts empty.
  */
 export function useImportConstraints(locationId: number) {
     const queryClient = useQueryClient();
     const [file, setFile] = useState<File | null>(null);
-    const [source, setSource] = useState<string>(IMPORT_SOURCES[0].id);
+    const [source, setSource] = useState<SourceChoice>(AUTO_SOURCE);
     const [weekStart, setWeekStart] = useState<string>(() => upcomingSunday());
     // A check that failed before sending
     const [validationError, setValidationError] = useState<string | null>(null);
 
     const mutation = useMutation({
         mutationFn: (request: ImportRequest) =>
-            importConstraintsFromHtml(request.file, request.source, request.weekStart, locationId),
+            importConstraintsFromHtml(request.file, request.source || null, request.weekStart, locationId),
         onSuccess: (result) => {
-            if (isClean(result)) {
+            if (isCleanImport(result)) {
                 const notesPart = result.imported_notes_count > 0 ? ` ו-${result.imported_notes_count} הערות` : '';
-                notify.success('האילוצים יובאו', `עודכנו אילוצים עבור ${result.processed_employees_count} עובדים${notesPart}.`);
+                notify.success(`האילוצים יובאו מ-${sourceName(result.source)}`, `עודכנו אילוצים עבור ${result.processed_employees_count} עובדים${notesPart}.`);
             }
             if (result.processed_employees_count > 0) return invalidateConstraintViews(queryClient);
         },
@@ -76,13 +84,13 @@ export function useImportConstraints(locationId: number) {
         }
         setValidationError(null);
         try {
-            return isClean(await mutation.mutateAsync({ file, source, weekStart }));
+            return isCleanImport(await mutation.mutateAsync({ file, source, weekStart }));
         } catch {
             return false;
         }
     };
 
-    const result = mutation.data && !isClean(mutation.data) ? mutation.data : null;
+    const result = mutation.data && !isCleanImport(mutation.data) ? mutation.data : null;
     // The reason comes from the backend error code when there is one (e.g. no shifts defined)
     const error = validationError ?? (mutation.error ? toAppError(mutation.error).message : null);
 

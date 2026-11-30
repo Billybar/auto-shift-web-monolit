@@ -5,6 +5,8 @@ constants instead of calling os.getenv themselves. Required settings fail here, 
 """
 
 import os
+
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -29,6 +31,12 @@ if ALGORITHM not in ("HS256", "HS384", "HS512"):
 # Sliding session: clients renew the token via /api/auth/refresh, so this is the inactivity window
 ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "90"))
 
+# Encrypts the saved passwords of external systems (Yalam). A Fernet key (32 url-safe base64 bytes).
+# Required in production (checked below, once DEMO_MODE is known); elsewhere, empty means derived from
+# SECRET_KEY. Changing the key makes the saved passwords unreadable, and the schedulers have to connect
+# their accounts again.
+EXTERNAL_CREDENTIALS_KEY = os.getenv("EXTERNAL_CREDENTIALS_KEY", "")
+
 # SMTP and Email configurations
 SMTP_SERVER = os.getenv("SMTP_SERVER", "mail.your-server.de")
 SMTP_PORT = int(os.getenv("SMTP_PORT", 465))
@@ -50,3 +58,25 @@ DEMO_MAX_ACTIVE_SANDBOXES = int(os.getenv("DEMO_MAX_ACTIVE_SANDBOXES", 1000))
 # Request header with the visitor's IP, set by the proxy in front (Cloudflare: CF-Connecting-IP).
 # Empty: the connection's own address
 DEMO_CLIENT_IP_HEADER = os.getenv("DEMO_CLIENT_IP_HEADER", "")
+
+
+def _check_credentials_key(key: str, environment: str, demo_mode: bool) -> None:
+    """
+    Refuses a malformed EXTERNAL_CREDENTIALS_KEY, and an empty one in production: there a key derived
+    from SECRET_KEY would let one leaked .env plus a DB dump reveal every saved password. The demo has
+    no constraints import, so it needs none.
+    """
+    if key:
+        try:
+            Fernet(key)
+        except ValueError:  # bad base64 (binascii.Error) or not 32 bytes
+            raise RuntimeError(
+                "EXTERNAL_CREDENTIALS_KEY is not a valid Fernet key; generate one as .env.example shows"
+            ) from None
+    elif environment == "production" and not demo_mode:
+        raise RuntimeError(
+            "EXTERNAL_CREDENTIALS_KEY is not set. Production must not derive it from SECRET_KEY (see .env.example)"
+        )
+
+
+_check_credentials_key(EXTERNAL_CREDENTIALS_KEY, ENVIRONMENT, DEMO_MODE)

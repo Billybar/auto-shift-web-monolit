@@ -8,13 +8,15 @@ from app.core import models, schemas
 from app.core.database import get_db
 from app.core.enums import ErrorCode
 from app.core.errors import AppError
-from app.services import position_service, shift_demand_service
+from app.integrations.yalam_client import YalamUnit
+from app.services import constraints_sync_service, position_service, shift_demand_service
 
 # for security - only admin can create
 from app.api.dependencies import (
     get_current_user,
     get_current_admin_user,
-    get_current_scheduler_user
+    get_current_scheduler_user,
+    require_not_demo,
 )
 
 router = APIRouter()
@@ -234,3 +236,25 @@ def replace_demand_template(
     )
     db.commit()
     return _template_response(db, location_id)
+
+
+@router.put(
+    "/{location_id}/yalam-unit", response_model=schemas.LocationResponse,
+    dependencies=[Depends(require_not_demo)],  # The demo has no constraints import
+)
+def set_location_yalam_unit(
+        location_id: int,
+        unit_in: schemas.YalamUnitIds,
+        db: Session = Depends(get_db),
+        # Guard: whoever syncs the constraints picks the unit
+        current_user: models.User = Depends(get_current_scheduler_user)
+):
+    """Sets the Yalam unit (customer, branch, company) whose constraints the location's sync imports."""
+    ensure_location_access(db, current_user, location_id)
+    location = db.get(models.Location, location_id)
+    constraints_sync_service.set_yalam_unit(
+        db, location, YalamUnit(unit_in.customer_id, unit_in.branch_id, unit_in.comp_id)
+    )
+    db.commit()
+    db.refresh(location)
+    return location

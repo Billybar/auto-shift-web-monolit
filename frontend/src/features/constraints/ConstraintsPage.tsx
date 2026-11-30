@@ -6,6 +6,7 @@ import { canManage } from '@/components/layout/navItems';
 import WeeklyConstraintsBoard from './WeeklyConstraintsBoard';
 import ImportConstraintsModal from './components/ImportConstraintsModal';
 import { useAppLocation } from '@/context/useAppLocation';
+import { useDemo } from '@/features/demo/hooks/useDemo';
 
 export default function ConstraintsPage() {
     // --- Modal State ---
@@ -18,6 +19,9 @@ export default function ConstraintsPage() {
     
     // Admins, managers and schedulers import constraints and mark "must work"
     const isManager = canManage(user);
+    // The public demo has no constraints import (its routes answer 404 there)
+    const { isEnabled: isDemo } = useDemo();
+    const canImport = isManager && !isDemo;
 
     // Check if a valid location is selected (must be a number, not an empty string)
     const hasValidLocation = typeof selectedLocationId === 'number';
@@ -26,7 +30,7 @@ export default function ConstraintsPage() {
         <div className="w-full max-w-6xl mx-auto pt-2 pb-6 flex flex-col gap-4">
             
             {/* Manager actions bar: only for those who manage the location */}
-            {isManager && (
+            {canImport && (
                 <div className="flex justify-end px-1">
                     <Button
                         onClick={() => setIsImportModalOpen(true)}
@@ -54,7 +58,7 @@ export default function ConstraintsPage() {
 
             {/* The Import Modal Component (reports its own result to the user) */}
             {/* Mounted only while open, so each opening starts with an empty form */}
-            {isImportModalOpen && hasValidLocation && (
+            {canImport && isImportModalOpen && hasValidLocation && (
                 <ImportConstraintsModal
                     onClose={() => setIsImportModalOpen(false)}
                     locationId={selectedLocationId}

@@ -56,3 +56,6 @@ Thumbs.db
 
 
 docker-compose.override.yml
+
+# Playwright MCP browser captures (may hold personal data)
+.playwright-mcp/

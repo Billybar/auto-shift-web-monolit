@@ -2,32 +2,37 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { importConstraintsFromHtml } from '@/api/constraints';
+import { getExternalAccounts, getYalamUnits } from '@/api/externalAccounts';
 import { notify } from '@/lib/notify';
 import { apiError } from '@/test/apiErrors';
 import { renderWithProviders } from '@/test/renderWithProviders';
-import type { ImportConstraintsResult } from '@/types';
+import type { ExternalAccount, ImportConstraintsResult } from '@/types';
 import ImportConstraintsModal from './ImportConstraintsModal';
 
 vi.mock('@/api/constraints', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/constraints')>()),
     importConstraintsFromHtml: vi.fn(),
 }));
+// The sync tab (its own tests: YalamSyncPanel.test.tsx) loads the saved login on opening
+vi.mock('@/api/externalAccounts');
 
 const WEEK = '2026-11-01';
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', processed_employees_count: 3, imported_notes_count: 2, missing_employees_ids: [],
+    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees_ids: [],
 };
 
 const htmlFile = () => new File(['<html></html>'], 'x.html', { type: 'text/html' });
 
-const renderModal = () => {
+/** Opens the modal on its file upload tab. */
+const renderModal = async () => {
     const onClose = vi.fn();
     const rendered = renderWithProviders(<ImportConstraintsModal locationId={5} onClose={onClose} />);
+    await rendered.user.click(screen.getByRole('tab', { name: 'העלאת קובץ' }));
     return { ...rendered, onClose };
 };
 
 /** Picks Mishmarot, the week and an HTML file, then imports. */
-const importFile = async (user: ReturnType<typeof renderModal>['user']) => {
+const importFile = async (user: Awaited<ReturnType<typeof renderModal>>['user']) => {
     const file = htmlFile();
     await user.selectOptions(screen.getByLabelText('מקור הנתונים'), 'mishmarot');
     fireEvent.change(screen.getByLabelText('תאריך תחילת שבוע (ראשון)'), { target: { value: WEEK } });
@@ -39,17 +44,39 @@ const importFile = async (user: ReturnType<typeof renderModal>['user']) => {
 describe('ImportConstraintsModal', () => {
     beforeEach(() => {
         vi.mocked(importConstraintsFromHtml).mockResolvedValue(CLEAN);
+        vi.mocked(getExternalAccounts).mockResolvedValue([]);
     });
 
-    it('needs a file before it can import', () => {
-        renderModal();
+    it('opens on the sync from Yalam', async () => {
+        renderWithProviders(<ImportConstraintsModal locationId={5} onClose={vi.fn()} />);
+
+        expect(screen.getByRole('tab', { name: 'סנכרון מ-Yalam' })).toHaveAttribute('aria-selected', 'true');
+        expect(await screen.findByLabelText('שם משתמש ב-Yalam')).toBeInTheDocument();
+        expect(screen.getByRole('tabpanel', { name: 'סנכרון מ-Yalam' })).toBeInTheDocument();
+    });
+
+    it("doesn't sign in to Yalam while the file upload tab is shown", async () => {
+        // The saved login arrives only after the user moved to the file tab
+        let answerAccounts: (accounts: ExternalAccount[]) => void = () => {};
+        vi.mocked(getExternalAccounts).mockReturnValue(new Promise(resolve => { answerAccounts = resolve; }));
+        await renderModal();
+
+        answerAccounts([{ source: 'yalam', username: 'sched1', last_synced_at: null }]);
+
+        await waitFor(() => expect(getExternalAccounts).toHaveBeenCalledTimes(1));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(getYalamUnits).not.toHaveBeenCalled();
+    });
+
+    it('needs a file before it can import', async () => {
+        await renderModal();
 
         expect(screen.getByRole('dialog', { name: 'ייבוא אילוצים ממערכת חיצונית' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'ייבא עכשיו' })).toBeDisabled();
     });
 
-    it('refuses a file that is not an HTML export', () => {
-        renderModal();
+    it('refuses a file that is not an HTML export', async () => {
+        await renderModal();
 
         // The input's accept would hide this file from userEvent's upload
         fireEvent.change(screen.getByLabelText('קובץ HTML'), { target: { files: [new File(['x'], 'x.txt')] } });
@@ -59,7 +86,7 @@ describe('ImportConstraintsModal', () => {
     });
 
     it('shows the picked file', async () => {
-        const { user } = renderModal();
+        const { user } = await renderModal();
 
         await user.upload(screen.getByLabelText('קובץ HTML'), htmlFile());
 
@@ -68,18 +95,32 @@ describe('ImportConstraintsModal', () => {
     });
 
     it('imports the week, reports it and closes', async () => {
-        const { user, onClose } = renderModal();
+        const { user, onClose } = await renderModal();
 
         const file = await importFile(user);
 
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
         expect(importConstraintsFromHtml).toHaveBeenCalledWith(file, 'mishmarot', WEEK, 5);
-        expect(notify.success).toHaveBeenCalledWith('האילוצים יובאו', 'עודכנו אילוצים עבור 3 עובדים ו-2 הערות.');
+        expect(notify.success).toHaveBeenCalledWith('האילוצים יובאו מ-Mishmarot', 'עודכנו אילוצים עבור 3 עובדים ו-2 הערות.');
+    });
+
+    it('detects the source from the file unless one is picked', async () => {
+        vi.mocked(importConstraintsFromHtml).mockResolvedValue({ ...CLEAN, processed_employees_count: 0, source: 'yalam' });
+        const { user } = await renderModal();
+        const file = htmlFile();
+
+        expect(screen.getByLabelText('מקור הנתונים')).toHaveDisplayValue('זיהוי אוטומטי מהקובץ');
+        await user.upload(screen.getByLabelText('קובץ HTML'), file);
+        await user.click(screen.getByRole('button', { name: 'ייבא עכשיו' }));
+
+        // The result explains itself with the detected system
+        expect(await screen.findByText(/שיוצא מ-Yalam/)).toBeInTheDocument();
+        expect(importConstraintsFromHtml).toHaveBeenCalledWith(file, null, expect.any(String), 5);
     });
 
     it('lists the employees of the file it could not link', async () => {
         vi.mocked(importConstraintsFromHtml).mockResolvedValue({ ...CLEAN, missing_employees_ids: ['111', '222'] });
-        const { user, onClose } = renderModal();
+        const { user, onClose } = await renderModal();
 
         await importFile(user);
 
@@ -98,7 +139,7 @@ describe('ImportConstraintsModal', () => {
 
     it('says when nobody in the file was found', async () => {
         vi.mocked(importConstraintsFromHtml).mockResolvedValue({ ...CLEAN, processed_employees_count: 0 });
-        const { user } = renderModal();
+        const { user } = await renderModal();
 
         await importFile(user);
 
@@ -109,7 +150,7 @@ describe('ImportConstraintsModal', () => {
 
     it('explains a refused import and stays open', async () => {
         vi.mocked(importConstraintsFromHtml).mockRejectedValue(apiError(400, 'import_no_shift_definitions'));
-        const { user, onClose } = renderModal();
+        const { user, onClose } = await renderModal();
 
         await importFile(user);
 
@@ -119,7 +160,7 @@ describe('ImportConstraintsModal', () => {
     });
 
     it('cancels', async () => {
-        const { user, onClose } = renderModal();
+        const { user, onClose } = await renderModal();
 
         await user.click(screen.getByRole('button', { name: 'ביטול' }));
 

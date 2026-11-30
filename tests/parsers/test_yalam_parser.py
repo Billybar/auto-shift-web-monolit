@@ -5,7 +5,13 @@ CANT = ConstraintType.CANNOT_WORK
 WANT = ConstraintType.PREFER_TO
 
 SLOT_NAMES = ["בוקר", "צהריים", "ערב"]
-STATE_SUFFIX = {"cant": " — לא יכול", "want": " — מעוניין", "": ""}
+STATE_SUFFIX = {
+    "cant": " — לא יכול",
+    "want": " — מעוניין",
+    "fixed": " — אילוץ קבוע",
+    "fixed want": " — רוצה למרות קבוע",
+    "": "",
+}
 
 # The header row, with the per-day filter chips Yalam renders above the cells
 HEADER = (
@@ -27,7 +33,7 @@ def _cell(slot_name: str, state: str) -> str:
 
 
 def _day(states=("", "", ""), absent: bool = False, extra: str = "") -> str:
-    """One day cell; `states` holds the morning / noon / evening state ('cant', 'want' or '')."""
+    """One day cell; `states` holds the morning / noon / evening state (a key of STATE_SUFFIX)."""
     td_attrs = 'class="wac-absent" title="חופשה"' if absent else 'title=""'
     tag = '<span class="wac-abs-tag">ח</span>' if absent else ""
     cells = "".join(_cell(name, state) for name, state in zip(SLOT_NAMES, states))
@@ -57,6 +63,23 @@ def test_cant_and_want_cells_map_to_day_slot_and_type():
     assert parse_yalam_html(_wrap(_row("108520", days))) == {
         "108520": [(0, 0, CANT), (0, 1, CANT), (3, 0, CANT), (3, 2, WANT), (6, 1, WANT), (6, 2, CANT)],
     }
+
+
+def test_fixed_cell_is_cannot_work():
+    days = [_day() for _ in range(7)]
+    days[0] = _day(("", "fixed", "fixed"))
+    days[5] = _day(("cant", "", "fixed"))
+
+    assert parse_yalam_html(_wrap(_row("111172", days))) == {
+        "111172": [(0, 1, CANT), (0, 2, CANT), (5, 0, CANT), (5, 2, CANT)],
+    }
+
+
+def test_want_despite_a_fixed_constraint_stays_a_preference():
+    days = [_day() for _ in range(7)]
+    days[2] = _day(("fixed want", "fixed", ""))
+
+    assert parse_yalam_html(_wrap(_row("111172", days))) == {"111172": [(2, 0, WANT), (2, 1, CANT)]}
 
 
 def test_employee_without_marks_gets_an_empty_list():

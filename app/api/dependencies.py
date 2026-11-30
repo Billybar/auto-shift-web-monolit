@@ -80,3 +80,12 @@ def get_current_manager_user(current_user: models.User = Depends(get_current_use
 def get_current_scheduler_user(current_user: models.User = Depends(get_current_user)) -> models.User:
     """Guard for Scheduler-level routes. Allows ADMIN, MANAGER and SCHEDULER."""
     return _require_role(current_user, _SCHEDULER_ROLES, "Scheduler")
+
+
+def require_not_demo() -> None:
+    """
+    Hides a route on the public demo (404, as if it didn't exist). For features a demo visitor must
+    not reach, such as the constraints import: the sync would sign in to Yalam with any login typed in.
+    """
+    if config.DEMO_MODE:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")

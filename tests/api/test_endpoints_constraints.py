@@ -238,6 +238,50 @@ def test_yalam_import_stores_cannot_work_and_prefer_to(client, db_session):
         (mixed, monday, "prefer_to"),
         (mixed, tuesday, "cannot_work"), (alone, tuesday, "cannot_work"),
     }
+    assert response.json()["source"] == "yalam"
+
+
+def test_import_without_a_source_detects_it_from_the_file(client, db_session):
+    """Leaving the source out imports a Mishmarot export as Mishmarot, and the result names it."""
+    location = make_location(db_session)
+    make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    employee = make_employee(db_session, location)
+    employee.mishmarot_id = "105737"
+    db_session.commit()
+    login_as(app, admin_user())
+
+    html_content = (
+        "<script>ovedData[1]={ovedId:'105737', ovedName:'א', constrainsIsCycle:false,comments: '', remark:''};"
+        'ovedpotentialnotokR[1][1] =",1,";</script>'
+    )
+    response = client.post(
+        "/api/constraints/import-html",
+        data={"start_of_week": str(WEEK), "location_id": str(location.id)},
+        files={"file": ("week.html", html_content.encode("windows-1255"), "text/html")},
+    )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "mishmarot"
+    assert response.json()["processed_employees_count"] == 1
+    assert len(_stored(db_session)) == 1
+
+
+def test_import_of_an_unknown_page_without_a_source_returns_error_code(client, db_session):
+    """A page that is neither export can't be guessed: the user is asked to pick the source."""
+    location = make_location(db_session)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = client.post(
+        "/api/constraints/import-html",
+        data={"start_of_week": str(WEEK), "location_id": str(location.id)},
+        files={"file": ("page.html", b"<html><body>hello</body></html>", "text/html")},
+    )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "import_source_not_detected"
 
 
 # --- Constraints-board rows (groups) ---

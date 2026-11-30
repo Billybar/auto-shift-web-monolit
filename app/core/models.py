@@ -9,7 +9,7 @@ from typing import List, Optional
 from app.core import shift_timing
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR
 from app.core.database import Base
-from app.core.enums import ConstraintType, RoleEnum, ShiftCategory, SoftPreference
+from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, SoftPreference
 
 
 # ==========================================
@@ -58,6 +58,12 @@ class Location(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String, index=True)  # e.g., "Location 1"
     client_id: Mapped[int] = mapped_column(Integer, ForeignKey("clients.id"))
+
+    # The Yalam unit whose constraints the sync imports: its customer, branch and company ids in
+    # Yalam (one Yalam login can see several units). All three or none.
+    yalam_customer_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    yalam_branch_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    yalam_comp_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Relationships
     client: Mapped["Client"] = relationship("Client", back_populates="locations")
@@ -551,3 +557,24 @@ class User(Base):
     locations: Mapped[List["Location"]] = relationship(
         "Location", secondary=user_locations_association
     )
+
+
+class ExternalAccount(Base):
+    """
+    A user's login to an external system (Yalam), saved so AutoShift can sync the constraints for them.
+    The password is encrypted (app/core/credentials_crypto.py) and never returned or logged.
+    """
+    __tablename__ = "external_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source: Mapped[ConstraintSource] = mapped_column(
+        Enum(ConstraintSource, name="constraint_source", values_callable=lambda obj: [e.value for e in obj])
+    )
+    username: Mapped[str] = mapped_column(String)
+    password_encrypted: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # One saved login per user and system
+    __table_args__ = (UniqueConstraint("user_id", "source", name="uq_external_accounts_user_source"),)

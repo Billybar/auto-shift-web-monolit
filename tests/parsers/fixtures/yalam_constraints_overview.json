@@ -1,0 +1,981 @@
+[
+ {
+  "EmpUniqID": 1001,
+  "Name": "עובד 1",
+  "Code": "90001",
+  "requests": [],
+  "fixed": [],
+  "params": {
+   "minShifts": 0,
+   "maxShifts": 0,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1002,
+  "Name": "עובד 2",
+  "Code": "90002",
+  "requests": [
+   {
+    "dayIndex": 1,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 5,
+   "maxShifts": 5,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1003,
+  "Name": "עובד 3",
+  "Code": "90003",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1004,
+  "Name": "עובד 4",
+  "Code": "90004",
+  "requests": [],
+  "fixed": [
+   {
+    "dayType": 1,
+    "timeZone": 2,
+    "note": ""
+   },
+   {
+    "dayType": 1,
+    "timeZone": 3,
+    "note": ""
+   },
+   {
+    "dayType": 2,
+    "timeZone": 3,
+    "note": ""
+   },
+   {
+    "dayType": 2,
+    "timeZone": 2,
+    "note": ""
+   },
+   {
+    "dayType": 3,
+    "timeZone": 2,
+    "note": ""
+   },
+   {
+    "dayType": 3,
+    "timeZone": 3,
+    "note": ""
+   },
+   {
+    "dayType": 4,
+    "timeZone": 3,
+    "note": ""
+   },
+   {
+    "dayType": 5,
+    "timeZone": 3,
+    "note": ""
+   },
+   {
+    "dayType": 4,
+    "timeZone": 2,
+    "note": ""
+   },
+   {
+    "dayType": 5,
+    "timeZone": 2,
+    "note": ""
+   },
+   {
+    "dayType": 6,
+    "timeZone": 3,
+    "note": ""
+   },
+   {
+    "dayType": 7,
+    "timeZone": 3,
+    "note": ""
+   }
+  ],
+  "params": {
+   "minShifts": 5,
+   "maxShifts": 6,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1005,
+  "Name": "עובד 5",
+  "Code": "90005",
+  "requests": [
+   {
+    "dayIndex": 1,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 1,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 1,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 5,
+   "maxShifts": 6,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1006,
+  "Name": "עובד 6",
+  "Code": "90006",
+  "requests": [
+   {
+    "dayIndex": 5,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": "הערה"
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 3,
+   "maxShifts": 4,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1007,
+  "Name": "עובד 7",
+  "Code": "90007",
+  "requests": [],
+  "fixed": [],
+  "params": {
+   "minShifts": 1,
+   "maxShifts": 2,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1008,
+  "Name": "עובד 8",
+  "Code": "90008",
+  "requests": [
+   {
+    "dayIndex": 1,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 1,
+    "requestType": 3,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 2,
+    "requestType": 3,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 1,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 1,
+    "requestType": 3,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 2,
+    "requestType": 3,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 4,
+   "maxShifts": 5,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1009,
+  "Name": "עובד 9",
+  "Code": "90009",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1010,
+  "Name": "עובד 10",
+  "Code": "90010",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1011,
+  "Name": "עובד 11",
+  "Code": "90011",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1012,
+  "Name": "עובד 12",
+  "Code": "90012",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1013,
+  "Name": "עובד 13",
+  "Code": "90013",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1014,
+  "Name": "עובד 14",
+  "Code": "90014",
+  "requests": [],
+  "fixed": []
+ },
+ {
+  "EmpUniqID": 1015,
+  "Name": "עובד 15",
+  "Code": "90015",
+  "requests": [
+   {
+    "dayIndex": 2,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 3,
+   "maxShifts": 4,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1016,
+  "Name": "עובד 16",
+  "Code": "90016",
+  "requests": [],
+  "fixed": [],
+  "params": {
+   "minShifts": 3,
+   "maxShifts": 4,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1017,
+  "Name": "עובד 17",
+  "Code": "90017",
+  "requests": [
+   {
+    "dayIndex": 4,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 1,
+    "requestType": 3,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 1,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 1,
+    "requestType": 3,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 1,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 3,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 2,
+    "requestType": 1,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 3,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 3,
+   "maxShifts": 4,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ },
+ {
+  "EmpUniqID": 1018,
+  "Name": "עובד 18",
+  "Code": "90018",
+  "requests": [
+   {
+    "dayIndex": 7,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 7,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 1,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 2,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 4,
+    "timeZone": 2,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 6,
+    "timeZone": 1,
+    "requestType": 2,
+    "requestNote": ""
+   },
+   {
+    "dayIndex": 5,
+    "timeZone": 3,
+    "requestType": 2,
+    "requestNote": ""
+   }
+  ],
+  "fixed": [],
+  "params": {
+   "minShifts": 3,
+   "maxShifts": 4,
+   "midweekQuota": null,
+   "weekendQuota": null,
+   "nightPref": null
+  }
+ }
+]

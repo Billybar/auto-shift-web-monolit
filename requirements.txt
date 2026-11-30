@@ -22,6 +22,8 @@ bcrypt==4.0.1
 passlib[bcrypt]==1.7.4
 PyJWT
 python-multipart
+# Encrypts the saved passwords of external systems (Yalam)
+cryptography
 
 # test
 pytest

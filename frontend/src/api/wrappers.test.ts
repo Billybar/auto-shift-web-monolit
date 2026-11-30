@@ -12,6 +12,7 @@ import * as constraintGroups from './constraintGroups';
 import * as constraints from './constraints';
 import * as demo from './demo';
 import * as employees from './employees';
+import * as externalAccounts from './externalAccounts';
 import * as locations from './locations';
 import * as positions from './positions';
 import * as shiftDefinitions from './shiftDefinitions';
@@ -73,6 +74,19 @@ const ROWS: [string, () => Promise<unknown>, Method, unknown[]][] = [
         ['/api/constraints/sync', BODY, { params: { employee_id: 7, start_date: WEEK, end_date: WEEK_END } }]],
     ['constraints.getDefaultConstraints', () => constraints.getDefaultConstraints(7), 'get',
         ['/api/constraints/defaults', { params: { employee_id: 7 } }]],
+    ['constraints.syncConstraintsFromSource', () => constraints.syncConstraintsFromSource('yalam', WEEK, 5), 'post',
+        ['/api/constraints/import-sync', { source: 'yalam', location_id: 5, start_of_week: WEEK }, { timeout: 90_000 }]],
+
+    ['externalAccounts.getExternalAccounts', () => externalAccounts.getExternalAccounts(), 'get',
+        ['/api/external-accounts/']],
+    ['externalAccounts.saveExternalAccount', () => externalAccounts.saveExternalAccount('yalam', BODY), 'put',
+        ['/api/external-accounts/yalam', BODY, { timeout: 60_000 }]],
+    ['externalAccounts.deleteExternalAccount', () => externalAccounts.deleteExternalAccount('yalam'), 'delete',
+        ['/api/external-accounts/yalam']],
+    ['externalAccounts.getYalamUnits', () => externalAccounts.getYalamUnits(), 'get',
+        ['/api/external-accounts/yalam/units', { timeout: 60_000 }]],
+    ['locations.setLocationYalamUnit', () => locations.setLocationYalamUnit(5, BODY), 'put',
+        ['/api/locations/5/yalam-unit', BODY]],
     ['constraints.saveDefaultConstraints', () => constraints.saveDefaultConstraints(7, []), 'put',
         ['/api/constraints/defaults', { constraints: [] }, { params: { employee_id: 7 } }]],
     ['constraints.getConstraintSubmissionStatus', () => constraints.getConstraintSubmissionStatus(5, WEEK), 'get',
@@ -159,6 +173,14 @@ describe('api wrappers', () => {
         expect(path).toBe('/api/auth/login');
         expect(String(body)).toBe('username=dana%40example.com&password=secret');
         expect(config).toEqual({ headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    });
+
+    it('constraints.importConstraintsFromHtml leaves the source out for the backend to detect', async () => {
+        await constraints.importConstraintsFromHtml(new File([''], 'export.html'), null, WEEK, 5);
+
+        const form = vi.mocked(apiClient.post).mock.calls[0][1] as FormData;
+        expect(form.has('source')).toBe(false);
+        expect(form.get('start_of_week')).toBe(WEEK);
     });
 
     it('constraints.importConstraintsFromHtml uploads the file as multipart form data', async () => {

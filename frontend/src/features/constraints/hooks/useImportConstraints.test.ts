@@ -19,7 +19,8 @@ const LOCATION = 3;
 const EXPORT = new File(['<html></html>'], 'Week.HTML', { type: 'text/html' });
 
 const importResult = (processed: number, missing: string[] = [], notes = 0): ImportConstraintsResult => ({
-    status: 'success', processed_employees_count: processed, imported_notes_count: notes, missing_employees_ids: missing,
+    status: 'success', source: 'mishmarot',
+    processed_employees_count: processed, imported_notes_count: notes, missing_employees_ids: missing,
 });
 
 // Every cached view of submitted constraints
@@ -48,10 +49,10 @@ describe('useImportConstraints', () => {
         vi.mocked(importConstraintsFromHtml).mockResolvedValue(importResult(5));
     });
 
-    it('starts on the first source and the upcoming week, with no file', () => {
+    it('starts on source detection and the upcoming week, with no file', () => {
         const { result } = renderImport();
 
-        expect(result.current).toMatchObject({ file: null, source: 'yalam', weekStart: upcomingSunday(), error: null, result: null });
+        expect(result.current).toMatchObject({ file: null, source: '', weekStart: upcomingSunday(), error: null, result: null });
     });
 
     it('refuses a file that is not an HTML export', () => {
@@ -93,8 +94,19 @@ describe('useImportConstraints', () => {
         expect(clean).toBe(true);
         expect(importConstraintsFromHtml).toHaveBeenCalledWith(EXPORT, 'mishmarot', '2026-12-06', LOCATION);
         CONSTRAINT_VIEWS.forEach(queryKey => expect(invalidate).toHaveBeenCalledWith({ queryKey }));
-        expect(notify.success).toHaveBeenCalledWith('האילוצים יובאו', 'עודכנו אילוצים עבור 5 עובדים ו-2 הערות.');
+        expect(notify.success).toHaveBeenCalledWith('האילוצים יובאו מ-Mishmarot', 'עודכנו אילוצים עבור 5 עובדים ו-2 הערות.');
         expect(result.current.result).toBeNull();
+    });
+
+    it('leaves the source to the backend by default and names the one it detected', async () => {
+        vi.mocked(importConstraintsFromHtml).mockResolvedValue({ ...importResult(4), source: 'yalam' });
+        const { result } = renderImport();
+        act(() => result.current.chooseFile(EXPORT));
+
+        await act(() => result.current.submit());
+
+        expect(importConstraintsFromHtml).toHaveBeenCalledWith(EXPORT, null, upcomingSunday(), LOCATION);
+        expect(notify.success).toHaveBeenCalledWith('האילוצים יובאו מ-Yalam', 'עודכנו אילוצים עבור 4 עובדים.');
     });
 
     it('keeps a partial import on screen to explain the unlinked employees', async () => {
