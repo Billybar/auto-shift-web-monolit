@@ -33,6 +33,9 @@ export interface ScheduleGridProps {
     onDrop?: (payload: DragPayload, target: SlotTarget) => void;
     onRemove?: (placement: Placement) => void;
     onUpdateHours?: (placement: Placement, startTime: string, endTime: string) => void;
+    // Moves a shift one row up (-1) or down (1), from its edit menu; movingShiftId is the one being saved
+    onMoveShift?: (shiftId: number, delta: -1 | 1) => void;
+    movingShiftId?: number | null;
 }
 
 export default function ScheduleGrid({
@@ -49,7 +52,9 @@ export default function ScheduleGrid({
     previousDay,
     onDrop,
     onRemove,
-    onUpdateHours
+    onUpdateHours,
+    onMoveShift,
+    movingShiftId = null
 }: ScheduleGridProps) {
     const assignmentsByCell = useMemo(() => groupByCell(assignments), [assignments]);
 
@@ -128,6 +133,8 @@ export default function ScheduleGrid({
 
                         return groups.map((group, groupIndex) => Array.from({ length: group.rows }).map((_, slotIndex) => {
                             const position = group.position;
+                            // Rows can be added to active roles only; archived roles label past assignments
+                            const canEditRows = !!onChangeSlots && position.is_active;
                             const isFirstShiftRow = groupIndex === 0 && slotIndex === 0;
                             // Thick line between shifts, thin line between the roles of a shift or shifts with the same hours
                             const dividerClass = isFirstShiftRow && shiftIndex > 0 && !sameHoursAsPrev
@@ -140,12 +147,19 @@ export default function ScheduleGrid({
                                 {slotIndex === 0 && (
                                     <td rowSpan={group.rows} className={`p-3 border-b border-r bg-white sticky left-0 z-10 shadow-[1px_0_0_0_#e5e7eb] align-top text-right ${dividerClass}`}>
                                         <div className="flex items-center gap-1">
-                                            {/* The menu edits this group's rows only; archived roles can't get rows */}
-                                            {onChangeSlots && position.is_active && (
+                                            {/* The row items edit this group's rows only; the move items move the whole shift */}
+                                            {(onMoveShift || canEditRows) && (
                                                 <ShiftEditMenu
-                                                    canRemove={group.rows > group.baseRows}
-                                                    onAddRow={() => setRows(shift.id, position.id, group.rows + 1)}
-                                                    onRemoveRow={() => setRows(shift.id, position.id, group.rows - 1)}
+                                                    {...(canEditRows && {
+                                                        canRemove: group.rows > group.baseRows,
+                                                        onAddRow: () => setRows(shift.id, position.id, group.rows + 1),
+                                                        onRemoveRow: () => setRows(shift.id, position.id, group.rows - 1),
+                                                    })}
+                                                    {...(onMoveShift && {
+                                                        onMoveUp: shiftIndex > 0 ? () => onMoveShift(shift.id, -1) : undefined,
+                                                        onMoveDown: shiftIndex < shiftDefinitions.length - 1 ? () => onMoveShift(shift.id, 1) : undefined,
+                                                        moving: movingShiftId !== null,
+                                                    })}
                                                 />
                                             )}
                                             <div className="font-medium text-slate-800">{shift.name}</div>

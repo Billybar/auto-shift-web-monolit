@@ -299,6 +299,8 @@ class ShiftDefinitionUpdate(BaseModel):
     name: Optional[str] = None
     start_time: Optional[ShiftHours] = None
     end_time: Optional[ShiftHours] = None
+    # Display order within the location (see ShiftDefinition.sort_order)
+    sort_order: Optional[int] = Field(default=None, ge=0)
 
 class ShiftDefinitionResponse(ShiftDefinitionBase):
     """
@@ -309,6 +311,8 @@ class ShiftDefinitionResponse(ShiftDefinitionBase):
     location_id: int
     # The constraints-board row this shift is marked through
     constraint_group_id: int
+    # Display order within the location; lists come sorted by it, then by the hours
+    sort_order: int
     # From the start time: morning from 04:00, evening from 12:00, night from 21:00.
     # None for a shift saved with invalid hours
     category: Optional[ShiftCategory] = None

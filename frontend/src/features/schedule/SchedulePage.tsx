@@ -19,6 +19,7 @@ import { useWeeklyDemand } from './hooks/useWeeklyDemand';
 import { useSchedulePublication } from './hooks/useSchedulePublication';
 import { useScheduleCheck } from './hooks/useScheduleCheck';
 import { useConstraintSubmissions } from './hooks/useConstraintSubmissions';
+import { useShiftOrder } from './hooks/useShiftOrder';
 import { makeNameLookups, makeShortNames } from './hooks/scheduleLabels';
 import type { DragPayload, SlotTarget } from './hooks/scheduleEdits';
 import ScheduleToolbar from './components/ScheduleToolbar';
@@ -41,6 +42,8 @@ export default function SchedulePage() {
     const demand = useWeeklyDemand(locationId, week.startDate);
     const publication = useSchedulePublication(locationId, week.startDate);
     const weights = useLocationWeights(locationId, !isEmployee);
+    // The board's shift order, which a scheduler changes from a shift's edit menu
+    const shiftOrder = useShiftOrder(locationId, board.shifts);
 
     const names = makeNameLookups(board.shifts, board.positions, board.employeesMap);
     // Compact name labels for the sidebar and the grid chips (full names stay in tooltips)
@@ -268,6 +271,8 @@ export default function SchedulePage() {
                                 onDrop: handleDrop,
                                 onRemove: board.remove,
                                 onUpdateHours: board.setHours,
+                                onMoveShift: shiftOrder.move,
+                                movingShiftId: shiftOrder.movingId,
                             })}
                         />
                     </>

@@ -5,7 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.access import ensure_location_access
 from app.core import models, schemas, shift_timing
@@ -49,13 +49,17 @@ def read_shift_definitions(
     current_user: models.User = Depends(get_current_user) # GUARD ADDED
 ):
     """
-    Retrieve all shift definitions for a specific location, in the order of the work day:
-    morning, evening, then night (a shift that starts before 04:00 comes last).
+    Retrieve all shift definitions for a specific location, in display order: by sort_order, then
+    in the order of the work day (morning, evening, then night; a shift that starts before 04:00
+    comes last). A location that never reordered has every sort_order at 0, so it gets the time order.
     """
     ensure_location_access(db, current_user, location_id, allow_own_employee_location=True)
 
     stmt = select(models.ShiftDefinition).where(models.ShiftDefinition.location_id == location_id)
-    return sorted(db.execute(stmt).scalars().all(), key=shift_timing.display_key)
+    return sorted(
+        db.execute(stmt).scalars().all(),
+        key=lambda s: (s.sort_order, *shift_timing.display_key(s)),
+    )
 
 
 @router.post("/", response_model=schemas.ShiftDefinitionResponse, status_code=status.HTTP_201_CREATED)
@@ -67,12 +71,19 @@ def create_shift_definition(
     """
     Create a new shift definition (e.g., Morning, Evening) for a location.
     It gets its own row on the constraints board (a new group), which a manager can merge later.
+    While the location's shifts are in time order (all sort_order 0) it joins them by its hours;
+    once they were reordered it goes last.
     """
     ensure_location_access(db, current_user, shift_in.location_id)
     _ensure_valid_hours(None, shift_in.name, shift_in.start_time, shift_in.end_time)
 
+    max_order = db.execute(
+        select(func.max(models.ShiftDefinition.sort_order))
+        .where(models.ShiftDefinition.location_id == shift_in.location_id)
+    ).scalar_one_or_none()
+
     # Use model_dump() for Pydantic V2
-    new_shift = models.ShiftDefinition(**shift_in.model_dump())
+    new_shift = models.ShiftDefinition(**shift_in.model_dump(), sort_order=(max_order + 1) if max_order else 0)
     constraint_group_service.create_group_for(new_shift)
 
     db.add(new_shift)
@@ -90,7 +101,8 @@ def update_shift_definition(
         current_user: models.User = Depends(get_current_scheduler_user) # GUARD ADDED
 ):
     """
-    Update an existing shift definition.
+    Update an existing shift definition: its name, hours or display order (sort_order).
+    Reordering a location sends a sort_order for each shift whose place changed.
     """
     stmt = select(models.ShiftDefinition).where(models.ShiftDefinition.id == shift_id)
     shift: Optional[models.ShiftDefinition] = db.execute(stmt).scalar_one_or_none()

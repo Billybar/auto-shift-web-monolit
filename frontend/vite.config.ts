@@ -38,7 +38,7 @@ export default defineConfig({
             include: ['src/**/*.{ts,tsx}'],
             exclude: ['src/**/*.test.*', 'src/test/**', 'src/main.tsx', 'src/types/**'],
             reporter: ['text-summary', 'html'],
-            thresholds: { lines: 97, statements: 96, functions: 94, branches: 90 },
+            thresholds: { lines: 98, statements: 97, functions: 96, branches: 91 },
         },
     },
 })

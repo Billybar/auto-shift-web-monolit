@@ -277,7 +277,8 @@ export interface ShiftDefinitionCreate {
     end_time: string; // HH:MM
 }
 
-export type ShiftDefinitionUpdate = Omit<ShiftDefinitionCreate, 'location_id'>;
+// A partial update; sort_order is the shift's place in the location's display order (>= 0)
+export type ShiftDefinitionUpdate = Partial<Omit<ShiftDefinitionCreate, 'location_id'>> & { sort_order?: number };
 
 // Login roles an admin can create here; employees are added through employee management
 export type StaffRole = Exclude<UserRole, 'employee'>;
@@ -409,6 +410,9 @@ export interface ShiftDefinition {
     // The constraints-board row this shift is marked through
     constraint_group_id: number;
     category: ShiftCategory | null; // null when the saved hours are invalid
+    // Display order, set from the board; ties (all 0 until someone reorders) fall back to the hours.
+    // The API returns the list already sorted
+    sort_order: number;
 }
 
 // A row of the constraints board: one or more shifts that employees mark together

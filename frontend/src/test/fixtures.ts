@@ -27,6 +27,7 @@ export const testShift = (id: number, overrides: Partial<ShiftDefinition> = {}):
     location_id: 1,
     constraint_group_id: id,
     category: 'morning',
+    sort_order: 0,
     ...overrides,
 });
 

@@ -6,11 +6,11 @@ import { logError, toAppError } from '@/api/errors';
 import { createPosition, deletePosition, updatePosition } from '@/api/positions';
 import { demandTemplateQuery, employeesKey, positionsQuery } from '@/api/queries';
 import { notify } from '@/lib/notify';
+import { reorderUpdates } from '@/lib/sortOrder';
+import type { SortOrderUpdate } from '@/lib/sortOrder';
 import type { Position, PositionUpdate } from '@/types';
 import { failureIssue } from './managerIssue';
 import type { ManagerIssue } from './managerIssue';
-import { reorderUpdates } from './positionOrder';
-import type { SortOrderUpdate } from './positionOrder';
 import { useDraftNames } from './useDraftNames';
 
 interface UpdateRequest {
@@ -46,7 +46,7 @@ export function usePositionsManager(locationId: number, positions: Position[]) {
     });
     const reorderMutation = useMutation({
         mutationFn: ({ updates }: ReorderRequest) =>
-            Promise.all(updates.map(({ positionId, sortOrder }) => updatePosition(positionId, { sort_order: sortOrder }))),
+            Promise.all(updates.map(({ id, sortOrder }) => updatePosition(id, { sort_order: sortOrder }))),
         // Some updates may have landed before one failed, so refresh either way
         onSettled: refreshPositions,
     });

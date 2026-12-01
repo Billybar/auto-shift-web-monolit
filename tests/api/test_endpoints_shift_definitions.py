@@ -167,6 +167,91 @@ def test_list_follows_the_work_day_with_categories(client, db_session):
     assert [(s["id"], s["category"]) for s in response.json()] == [
         (morning.id, "morning"), (evening.id, "evening"), (night.id, "night"), (legacy.id, None),
     ]
+    assert {s["sort_order"] for s in response.json()} == {0}
+
+
+def _list_ids(client, location_id):
+    return [s["id"] for s in client.get("/api/shift-definitions/", params={"location_id": location_id}).json()]
+
+
+def test_list_follows_sort_order_after_a_reorder(client, db_session):
+    """A scheduler puts the 02:00 night first; the other shifts keep their places after it."""
+    location = make_location(db_session)
+    night = make_shift(db_session, location, "לילה", "02:00", "08:00")
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    before = _list_ids(client, location.id)
+    updates = [
+        client.put(f"/api/shift-definitions/{shift_id}", json={"sort_order": order})
+        for order, shift_id in enumerate([night.id, morning.id, evening.id])
+    ]
+    after = _list_ids(client, location.id)
+    app.dependency_overrides.clear()
+
+    assert before == [morning.id, evening.id, night.id]
+    assert all(r.status_code == 200 for r in updates)
+    assert updates[0].json()["sort_order"] == 0 and updates[2].json()["sort_order"] == 2
+    assert after == [night.id, morning.id, evening.id]
+
+
+def test_create_joins_by_hours_until_reordered_then_goes_last(client, db_session):
+    location = make_location(db_session)
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    def create(name, start, end):
+        return client.post(
+            "/api/shift-definitions/",
+            json={"location_id": location.id, "name": name, "start_time": start, "end_time": end},
+        ).json()
+
+    # Untouched location: the new morning shift gets 0 and sorts before the evening by its hours
+    morning = create("בוקר", "07:00", "15:00")
+    untouched = _list_ids(client, location.id)
+
+    # Reordered: evening first, then morning; a new shift goes after the last one
+    client.put(f"/api/shift-definitions/{evening.id}", json={"sort_order": 0})
+    client.put(f"/api/shift-definitions/{morning['id']}", json={"sort_order": 1})
+    early = create("מוקדם", "05:00", "13:00")
+    reordered = _list_ids(client, location.id)
+    app.dependency_overrides.clear()
+
+    assert morning["sort_order"] == 0
+    assert untouched == [morning["id"], evening.id]
+    assert early["sort_order"] == 2
+    assert reordered == [evening.id, morning["id"], early["id"]]
+
+
+def test_negative_sort_order_is_422(client, db_session):
+    location = make_location(db_session)
+    shift = make_shift(db_session, location)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = client.put(f"/api/shift-definitions/{shift.id}", json={"sort_order": -1})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+
+
+def test_reorder_by_a_scheduler_of_another_location_is_404(client, db_session):
+    location = make_location(db_session)
+    other_location = make_location(db_session, "Other")
+    shift = make_shift(db_session, location)
+    db_session.commit()
+    shift_id = shift.id
+    login_as(app, scheduler_user([other_location]))
+
+    response = client.put(f"/api/shift-definitions/{shift_id}", json={"sort_order": 3})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+    db_session.expire_all()
+    assert db_session.get(ShiftDefinition, shift_id).sort_order == 0
 
 
 def test_weekly_demand_is_per_role_and_dense(client, db_session):

@@ -1,42 +1,59 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import type { Position } from '@/types';
-import { reorderUpdates } from './positionOrder';
+import { applySortOrder, reorderUpdates } from './sortOrder';
 
-const position = (id: number, sortOrder: number) => ({ id, sort_order: sortOrder }) as Position;
+const item = (id: number, sortOrder: number) => ({ id, sort_order: sortOrder });
 
 describe('reorderUpdates', () => {
-    const roles = [position(1, 0), position(2, 1), position(3, 2)];
+    const items = [item(1, 0), item(2, 1), item(3, 2)];
 
-    it('swaps a role with the one above it', () => {
-        expect(reorderUpdates(roles, 2, -1)).toEqual([
-            { positionId: 3, sortOrder: 1 },
-            { positionId: 2, sortOrder: 2 },
+    it('swaps an item with the one above it', () => {
+        expect(reorderUpdates(items, 2, -1)).toEqual([
+            { id: 3, sortOrder: 1 },
+            { id: 2, sortOrder: 2 },
         ]);
     });
 
-    it('swaps a role with the one below it', () => {
-        expect(reorderUpdates(roles, 0, 1)).toEqual([
-            { positionId: 2, sortOrder: 0 },
-            { positionId: 1, sortOrder: 1 },
+    it('swaps an item with the one below it', () => {
+        expect(reorderUpdates(items, 0, 1)).toEqual([
+            { id: 2, sortOrder: 0 },
+            { id: 1, sortOrder: 1 },
         ]);
     });
 
-    it("renumbers roles whose stored order doesn't match the list", () => {
-        // Older roles may share or skip numbers
-        const gappy = [position(1, 0), position(2, 5), position(3, 5)];
+    it("renumbers items whose stored order doesn't match the list", () => {
+        // Older rows may share or skip numbers (every shift starts at 0)
+        const gappy = [item(1, 0), item(2, 5), item(3, 5)];
 
         expect(reorderUpdates(gappy, 0, 1)).toEqual([
-            { positionId: 2, sortOrder: 0 },
-            { positionId: 1, sortOrder: 1 },
-            { positionId: 3, sortOrder: 2 },
+            { id: 2, sortOrder: 0 },
+            { id: 1, sortOrder: 1 },
+            { id: 3, sortOrder: 2 },
         ]);
     });
 
     it('refuses a move past either end', () => {
-        expect(reorderUpdates(roles, 0, -1)).toBeNull();
-        expect(reorderUpdates(roles, 2, 1)).toBeNull();
+        expect(reorderUpdates(items, 0, -1)).toBeNull();
+        expect(reorderUpdates(items, 2, 1)).toBeNull();
         expect(reorderUpdates([], 0, 1)).toBeNull();
+    });
+});
+
+describe('applySortOrder', () => {
+    it('gives the list in its new order', () => {
+        // A location that never reordered: all 0, listed by the hours
+        const untouched = [item(1, 0), item(2, 0), item(3, 0)];
+        const updates = reorderUpdates(untouched, 2, -1)!;
+
+        expect(applySortOrder(untouched, updates)).toEqual([item(1, 0), item(3, 1), item(2, 2)]);
+    });
+
+    it("doesn't change the list it was given", () => {
+        const items = [item(1, 0), item(2, 1)];
+
+        applySortOrder(items, [{ id: 1, sortOrder: 1 }, { id: 2, sortOrder: 0 }]);
+
+        expect(items).toEqual([item(1, 0), item(2, 1)]);
     });
 });

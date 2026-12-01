@@ -6,7 +6,7 @@ import { logError, toAppError } from '@/api/errors';
 import { invalidateLocationShifts } from '@/api/queries';
 import { createShiftDefinition, updateShiftDefinition } from '@/api/shiftDefinitions';
 import { notify } from '@/lib/notify';
-import type { ShiftDefinition, ShiftDefinitionUpdate } from '@/types';
+import type { ShiftDefinition, ShiftDefinitionCreate } from '@/types';
 
 export interface ShiftFormValues {
     name: string;
@@ -19,7 +19,8 @@ const EMPTY_VALUES: ShiftFormValues = { name: '', startTime: '', endTime: '' };
 interface SaveRequest {
     // The shift being edited; null adds a new one
     shiftId: number | null;
-    fields: ShiftDefinitionUpdate;
+    // Every field, since the same request adds a new shift
+    fields: Omit<ShiftDefinitionCreate, 'location_id'>;
 }
 
 /**

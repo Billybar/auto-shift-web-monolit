@@ -110,6 +110,7 @@ npm run e2e                                 # in frontend/: Playwright end-to-en
   - The category comes from the start time: morning from 04:00, evening from 12:00, night from 21:00.
   - Less than 8 hours of rest between two shifts is forbidden; 8 to 10 hours is penalized with the `rest_gap` weight. The carryover from the previous week uses the same rules.
   - Constraint imports map their morning / evening / night slot to every shift of that category.
+  - The shift list's display order (board, demand template, settings) is `ShiftDefinition.sort_order`, which a scheduler sets from the board, then the hours. Every shift starts at 0, so a location that never reordered gets the time order. The engine and the constraints-board rows ignore it.
 
 ### Key patterns
 - **Smart Sync for assignments**: the client sends the *desired final state* for a date range. The server diffs it against the DB and applies the inserts and deletes in a single transaction. See the module docstring in `app/api/endpoints_assignments.py`. Use the same pattern for other bulk-edit screens.

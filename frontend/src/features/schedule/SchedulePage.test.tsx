@@ -10,7 +10,7 @@ import { getEmployeesByLocation } from '@/api/employees';
 import { logError } from '@/api/errors';
 import { getLocationWeights, updateLocationWeights } from '@/api/locations';
 import { getPositions } from '@/api/positions';
-import { getShiftDefinitions, getWeeklyDemand } from '@/api/shiftDefinitions';
+import { getShiftDefinitions, getWeeklyDemand, updateShiftDefinition } from '@/api/shiftDefinitions';
 import { notify } from '@/lib/notify';
 import { apiError } from '@/test/apiErrors';
 import { testConstraintGroup, testEmployee, testLocation, testPosition, testShift, testUser } from '@/test/fixtures';
@@ -32,6 +32,7 @@ vi.mock('@/api/shiftDefinitions', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/shiftDefinitions')>()),
     getShiftDefinitions: vi.fn(),
     getWeeklyDemand: vi.fn(),
+    updateShiftDefinition: vi.fn(),
 }));
 vi.mock('@/api/positions', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/positions')>()),
@@ -221,6 +222,8 @@ describe('SchedulePage', () => {
             expect(screen.queryByRole('button', { name: 'שמירה' })).not.toBeInTheDocument();
             expect(screen.queryByRole('button', { name: 'פרסום' })).not.toBeInTheDocument();
             expect(screen.queryByText('הסידור לשבוע זה טרם פורסם')).not.toBeInTheDocument();
+            // No shift menu: an employee can't add rows or reorder the shifts
+            expect(screen.queryByRole('button', { name: 'עריכת משמרת' })).not.toBeInTheDocument();
         });
 
         it('says when the week is not published yet', async () => {
@@ -405,6 +408,29 @@ describe('SchedulePage', () => {
             await user.click(await within(dialog).findByRole('button', { name: 'ביטול' }));
 
             expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('shift order', () => {
+        it("moves a shift up the board and saves the location's new order", async () => {
+            const EVENING = testShift(2, { name: 'ערב', start_time: '15:00', end_time: '23:00', category: 'evening', location_id: LOCATION });
+            vi.mocked(getShiftDefinitions).mockResolvedValue([MORNING, EVENING]);
+            vi.mocked(updateShiftDefinition).mockImplementation(async (id, data) => testShift(id, { location_id: LOCATION, ...data }));
+            const { user } = renderPage();
+
+            const eveningLabel = (await screen.findByText('ערב')).closest('td')!;
+            await user.click(within(eveningLabel).getByRole('button', { name: 'עריכת משמרת' }));
+            // What the server lists after the save
+            vi.mocked(getShiftDefinitions).mockResolvedValue([EVENING, { ...MORNING, sort_order: 1 }]);
+            await user.click(await screen.findByRole('menuitem', { name: 'הזז למעלה' }));
+
+            // Both start at 0 (the hours' order), so only the morning shift's number changes
+            await waitFor(() => expect(updateShiftDefinition).toHaveBeenCalledWith(MORNING.id, { sort_order: 1 }));
+            expect(updateShiftDefinition).toHaveBeenCalledTimes(1);
+            await waitFor(() => expect(getShiftDefinitions).toHaveBeenCalledTimes(2));
+            const labels = screen.getAllByRole('button', { name: 'עריכת משמרת' }).map(button => button.closest('td')!.textContent);
+            expect(labels[0]).toContain('ערב');
+            expect(notify.error).not.toHaveBeenCalled();
         });
     });
 

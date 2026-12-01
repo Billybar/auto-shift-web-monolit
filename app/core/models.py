@@ -172,6 +172,9 @@ class ShiftDefinition(Base):
         ForeignKey("constraint_groups.id", ondelete="RESTRICT", name="fk_shift_definitions_constraint_group_id"),
         index=True,
     )
+    # Display order on the board and shift lists, set by a scheduler. Ties (and a location that never
+    # reordered, where every shift is 0) fall back to the hours. The engine ignores it
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     location: Mapped["Location"] = relationship("Location", back_populates="shift_definitions")
     constraint_group: Mapped["ConstraintGroup"] = relationship("ConstraintGroup", back_populates="shifts")
