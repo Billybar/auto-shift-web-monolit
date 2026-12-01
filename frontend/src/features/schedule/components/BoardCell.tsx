@@ -16,6 +16,8 @@ export interface BoardCellProps {
     // Which row of the role group this cell is in
     slotIndex: number;
     dividerClass: string;
+    // The shift's background colour (CSS); the cell is white without one
+    background?: string;
     // Everyone in this shift, date and role, in row order
     cellAssignments: Assignment[];
     required: number;
@@ -38,6 +40,7 @@ export default function BoardCell({
     dateStr,
     slotIndex,
     dividerClass,
+    background,
     cellAssignments,
     required,
     employeesMap,
@@ -96,6 +99,7 @@ export default function BoardCell({
     return (
         <td
             className={`p-1 border-b border-r align-middle bg-white hover:bg-slate-50 transition-colors ${dividerClass}`}
+            style={background ? { backgroundColor: background } : undefined}
             onDragOver={onDrop && ((e) => e.preventDefault())}
             onDrop={onDrop && handleDrop}
         >

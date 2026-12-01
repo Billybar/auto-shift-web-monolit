@@ -233,6 +233,31 @@ describe('SchedulePage', () => {
         });
     });
 
+    describe('shift look', () => {
+        it('colours a shift from its menu and saves it on the shift', async () => {
+            vi.mocked(updateShiftDefinition).mockImplementation(async (_id, data) => {
+                const saved = { ...MORNING, ...data };
+                vi.mocked(getShiftDefinitions).mockResolvedValue([saved]);
+                return saved;
+            });
+            const { user } = renderPage();
+
+            const label = (await screen.findByText(MORNING.name)).closest('td')!;
+            await user.click(within(label).getByRole('button', { name: 'עריכת משמרת' }));
+            await user.click(await screen.findByRole('menuitem', { name: 'צבע רקע' }));
+            // Clicked without moving the pointer there: in jsdom that move closes the sub menu (see ScheduleGrid.test)
+            fireEvent.click(await screen.findByRole('menuitemradio', { name: 'צהוב' }));
+
+            await waitFor(() => expect(label).toHaveStyle({ backgroundColor: '#fffbeb' }));
+            expect(updateShiftDefinition).toHaveBeenCalledTimes(1);
+            expect(updateShiftDefinition).toHaveBeenCalledWith(MORNING.id, { color: 'FFFBEB' });
+            // The refetch brings the saved colour, so it stays
+            await waitFor(() => expect(vi.mocked(getShiftDefinitions).mock.calls.length).toBeGreaterThan(1));
+            expect(label).toHaveStyle({ backgroundColor: '#fffbeb' });
+            expect(notify.error).not.toHaveBeenCalled();
+        });
+    });
+
     describe('page states', () => {
         it('asks for a site when none is selected', () => {
             renderPage(UserRole.SCHEDULER, { locationId: '' });

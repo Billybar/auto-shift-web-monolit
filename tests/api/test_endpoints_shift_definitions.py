@@ -254,6 +254,75 @@ def test_reorder_by_a_scheduler_of_another_location_is_404(client, db_session):
     assert db_session.get(ShiftDefinition, shift_id).sort_order == 0
 
 
+def test_new_shift_has_the_default_look(client, db_session):
+    location = make_location(db_session)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = client.post(
+        "/api/shift-definitions/",
+        json={"location_id": location.id, "name": "בוקר", "start_time": "07:00", "end_time": "15:00"},
+    )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert (response.json()["divider_below"], response.json()["color"]) == ("auto", None)
+
+
+def test_update_sets_and_clears_the_look(client, db_session):
+    """The divider and colour are saved and listed; an explicit null clears the colour, not the name."""
+    location = make_location(db_session)
+    shift = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    styled = client.put(f"/api/shift-definitions/{shift.id}", json={"divider_below": "thick", "color": "#dbeafe"})
+    listed = client.get("/api/shift-definitions/", params={"location_id": location.id}).json()
+    cleared = client.put(f"/api/shift-definitions/{shift.id}", json={"color": None, "name": None})
+    app.dependency_overrides.clear()
+
+    assert styled.status_code == 200
+    assert (styled.json()["divider_below"], styled.json()["color"]) == ("thick", "DBEAFE")
+    assert (listed[0]["divider_below"], listed[0]["color"]) == ("thick", "DBEAFE")
+    assert cleared.status_code == 200
+    body = cleared.json()
+    assert (body["color"], body["divider_below"], body["name"]) == (None, "thick", "בוקר")
+    db_session.expire_all()
+    saved = db_session.get(ShiftDefinition, shift.id)
+    assert (saved.divider_below, saved.color) == ("thick", None)
+
+
+def test_unknown_divider_or_colour_is_422(client, db_session):
+    location = make_location(db_session)
+    shift = make_shift(db_session, location)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    bad_divider = client.put(f"/api/shift-definitions/{shift.id}", json={"divider_below": "huge"})
+    bad_color = client.put(f"/api/shift-definitions/{shift.id}", json={"color": "blue"})
+    app.dependency_overrides.clear()
+
+    assert bad_divider.status_code == 422
+    assert bad_color.status_code == 422
+
+
+def test_look_change_by_a_scheduler_of_another_location_is_404(client, db_session):
+    location = make_location(db_session)
+    other_location = make_location(db_session, "Other")
+    shift = make_shift(db_session, location)
+    db_session.commit()
+    shift_id = shift.id
+    login_as(app, scheduler_user([other_location]))
+
+    response = client.put(f"/api/shift-definitions/{shift_id}", json={"color": "DBEAFE", "divider_below": "thick"})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+    db_session.expire_all()
+    saved = db_session.get(ShiftDefinition, shift_id)
+    assert (saved.divider_below, saved.color) == ("auto", None)
+
+
 def test_weekly_demand_is_per_role_and_dense(client, db_session):
     location = make_location(db_session)
     general = default_position(location)

@@ -93,6 +93,10 @@ def create_shift_definition(
     return new_shift
 
 
+# ShiftDefinitionUpdate fields an explicit null clears instead of leaving unchanged
+_NULLABLE_FIELDS = {"color"}
+
+
 @router.put("/{shift_id}", response_model=schemas.ShiftDefinitionResponse)
 def update_shift_definition(
         shift_id: int,
@@ -101,8 +105,9 @@ def update_shift_definition(
         current_user: models.User = Depends(get_current_scheduler_user) # GUARD ADDED
 ):
     """
-    Update an existing shift definition: its name, hours or display order (sort_order).
-    Reordering a location sends a sort_order for each shift whose place changed.
+    Update an existing shift definition: its name, hours, display order (sort_order), or its look on
+    the board (divider_below, color). Reordering a location sends a sort_order for each shift whose
+    place changed. An explicit null color clears the colour; null on any other field means "no change".
     """
     stmt = select(models.ShiftDefinition).where(models.ShiftDefinition.id == shift_id)
     shift: Optional[models.ShiftDefinition] = db.execute(stmt).scalar_one_or_none()
@@ -113,8 +118,13 @@ def update_shift_definition(
     # Verify access to the location this shift belongs to
     ensure_location_access(db, current_user, shift.location_id)
 
-    # Update using model_dump; explicit nulls mean "no change", since every column is required
-    update_data = {key: value for key, value in shift_in.model_dump(exclude_unset=True).items() if value is not None}
+    # Explicit nulls mean "no change" on the required columns; only the colour can be cleared.
+    # mode="json" stores the divider as its plain string value
+    update_data = {
+        key: value
+        for key, value in shift_in.model_dump(exclude_unset=True, mode="json").items()
+        if value is not None or key in _NULLABLE_FIELDS
+    }
     # Checked on the merged hours, so changing one time can't leave the shift starting when it ends
     _ensure_valid_hours(
         shift.id,

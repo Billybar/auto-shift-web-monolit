@@ -175,6 +175,11 @@ class ShiftDefinition(Base):
     # Display order on the board and shift lists, set by a scheduler. Ties (and a location that never
     # reordered, where every shift is 0) fall back to the hours. The engine ignores it
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    # The board's look of the shift, set from its edit menu; display only, the engine ignores both.
+    # divider_below: the line under the shift, a ShiftDivider value (stored as a string, not a PG enum)
+    divider_below: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto", nullable=False)
+    # Background colour as hex without '#' (like Position.color); None: no colour
+    color: Mapped[Optional[str]] = mapped_column(String(6), nullable=True)
 
     location: Mapped["Location"] = relationship("Location", back_populates="shift_definitions")
     constraint_group: Mapped["ConstraintGroup"] = relationship("ConstraintGroup", back_populates="shifts")

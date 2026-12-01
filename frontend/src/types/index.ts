@@ -277,8 +277,13 @@ export interface ShiftDefinitionCreate {
     end_time: string; // HH:MM
 }
 
-// A partial update; sort_order is the shift's place in the location's display order (>= 0)
-export type ShiftDefinitionUpdate = Partial<Omit<ShiftDefinitionCreate, 'location_id'>> & { sort_order?: number };
+// A partial update; sort_order is the shift's place in the location's display order (>= 0).
+// color: null clears it
+export type ShiftDefinitionUpdate = Partial<Omit<ShiftDefinitionCreate, 'location_id'>> & {
+    sort_order?: number;
+    divider_below?: ShiftDivider;
+    color?: string | null;
+};
 
 // Login roles an admin can create here; employees are added through employee management
 export type StaffRole = Exclude<UserRole, 'employee'>;
@@ -401,6 +406,9 @@ export interface AssignmentSyncResult {
 // From the start time: morning from 04:00, evening from 12:00, night from 21:00
 export type ShiftCategory = 'morning' | 'evening' | 'night';
 
+// The line the board draws under a shift. auto: thick when the next shift's hours differ, thin when they are the same
+export type ShiftDivider = 'auto' | 'none' | 'medium' | 'thick';
+
 export interface ShiftDefinition {
     id: number;
     name: string;
@@ -413,6 +421,9 @@ export interface ShiftDefinition {
     // Display order, set from the board; ties (all 0 until someone reorders) fall back to the hours.
     // The API returns the list already sorted
     sort_order: number;
+    // The board's look of the shift, set from its menu; display only
+    divider_below: ShiftDivider;
+    color: string | null; // background hex without '#', null for none
 }
 
 // A row of the constraints board: one or more shifts that employees mark together

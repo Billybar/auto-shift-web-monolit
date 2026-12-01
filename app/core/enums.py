@@ -21,6 +21,14 @@ class ShiftCategory(str, enum.Enum):
     EVENING = "evening"
     NIGHT = "night"
 
+# The line the board draws under a shift (ShiftDefinition.divider_below). AUTO: thick when the next
+# shift's hours differ, thin when they are the same. Display only; the engine ignores it
+class ShiftDivider(str, enum.Enum):
+    AUTO = "auto"
+    NONE = "none"
+    MEDIUM = "medium"
+    THICK = "thick"
+
 # How much an employee minds a soft penalty (short rest, nights in a row); the solver multiplies
 # the location's weight by SOFT_PREFERENCE_MULTIPLIER (app/core/constants.py)
 class SoftPreference(str, enum.Enum):

@@ -1,11 +1,14 @@
 // src/features/schedule/ScheduleGrid.tsx
 import { useMemo, useState } from 'react';
 
+import { toCssColor } from '@/lib/color';
 import type { Assignment, Employee, Position, ShiftDayDemand, ShiftDefinition } from '@/types';
 import { demandKey } from './hooks/useWeeklyDemand';
 import type { DragPayload, Placement, SlotTarget } from './hooks/scheduleEdits';
 import { buildRoleGroups, groupByCell, manualRowsKey } from './hooks/scheduleGridRows';
 import { toDateStr } from './hooks/scheduleWeek';
+import { dividerClass as shiftDividerClass, THIN_DIVIDER } from './hooks/shiftAppearance';
+import type { ShiftAppearancePatch } from './hooks/useShiftAppearance';
 import BoardCell from './components/BoardCell';
 import ReadOnlyChip from './components/ReadOnlyChip';
 import ShiftEditMenu from './components/ShiftEditMenu';
@@ -36,6 +39,9 @@ export interface ScheduleGridProps {
     // Moves a shift one row up (-1) or down (1), from its edit menu; movingShiftId is the one being saved
     onMoveShift?: (shiftId: number, delta: -1 | 1) => void;
     movingShiftId?: number | null;
+    // Sets the line under a shift or its background colour, from its edit menu; savingAppearanceId is the one being saved
+    onUpdateShiftAppearance?: (shiftId: number, patch: ShiftAppearancePatch) => void;
+    savingAppearanceId?: number | null;
 }
 
 export default function ScheduleGrid({
@@ -54,7 +60,9 @@ export default function ScheduleGrid({
     onRemove,
     onUpdateHours,
     onMoveShift,
-    movingShiftId = null
+    movingShiftId = null,
+    onUpdateShiftAppearance,
+    savingAppearanceId = null,
 }: ScheduleGridProps) {
     const assignmentsByCell = useMemo(() => groupByCell(assignments), [assignments]);
 
@@ -128,27 +136,34 @@ export default function ScheduleGrid({
                     {shiftDefinitions.map((shift, shiftIndex) => {
                         const groups = groupsByShift[shift.id] ?? [];
                         const prevShift = shiftDefinitions[shiftIndex - 1];
-                        // Shifts with the same hours as the one above read as one block, so they get the thin divider
-                        const sameHoursAsPrev = !!prevShift && prevShift.start_time === shift.start_time && prevShift.end_time === shift.end_time;
+                        const isLastShift = shiftIndex === shiftDefinitions.length - 1;
+                        // The line above the shift is the one the shift above chose to have under it
+                        const shiftDivider = prevShift ? shiftDividerClass(prevShift, shift) : '';
+                        // The shift's background colour fills its label and day cells (not the read-only previous day)
+                        const background = shift.color ? toCssColor(shift.color) : undefined;
 
                         return groups.map((group, groupIndex) => Array.from({ length: group.rows }).map((_, slotIndex) => {
                             const position = group.position;
                             // Rows can be added to active roles only; archived roles label past assignments
                             const canEditRows = !!onChangeSlots && position.is_active;
                             const isFirstShiftRow = groupIndex === 0 && slotIndex === 0;
-                            // Thick line between shifts, thin line between the roles of a shift or shifts with the same hours
-                            const dividerClass = isFirstShiftRow && shiftIndex > 0 && !sameHoursAsPrev
-                                ? "border-t-[6px] border-t-slate-400"
-                                : ((isFirstShiftRow && sameHoursAsPrev) || (slotIndex === 0 && groupIndex > 0) ? "border-t-2 border-t-slate-300" : "");
+                            // The shift's line on its first row, thin between the roles of a shift
+                            const dividerClass = isFirstShiftRow
+                                ? shiftDivider
+                                : (slotIndex === 0 ? THIN_DIVIDER : "");
 
                             return (
                                 <tr key={`${shift.id}-${position.id}-slot-${slotIndex}`} className="hover:bg-slate-50/50 transition">
                                 {/* One label per role group: shift, role and hours, so each group reads as its own shift */}
                                 {slotIndex === 0 && (
-                                    <td rowSpan={group.rows} className={`p-3 border-b border-r bg-white sticky left-0 z-10 shadow-[1px_0_0_0_#e5e7eb] align-top text-right ${dividerClass}`}>
+                                    <td
+                                        rowSpan={group.rows}
+                                        className={`p-3 border-b border-r bg-white sticky left-0 z-10 shadow-[1px_0_0_0_#e5e7eb] align-top text-right ${dividerClass}`}
+                                        style={background ? { backgroundColor: background } : undefined}
+                                    >
                                         <div className="flex items-center gap-1">
-                                            {/* The row items edit this group's rows only; the move items move the whole shift */}
-                                            {(onMoveShift || canEditRows) && (
+                                            {/* The row items edit this group's rows only; the move and look items change the whole shift */}
+                                            {(onMoveShift || onUpdateShiftAppearance || canEditRows) && (
                                                 <ShiftEditMenu
                                                     {...(canEditRows && {
                                                         canRemove: group.rows > group.baseRows,
@@ -157,8 +172,18 @@ export default function ScheduleGrid({
                                                     })}
                                                     {...(onMoveShift && {
                                                         onMoveUp: shiftIndex > 0 ? () => onMoveShift(shift.id, -1) : undefined,
-                                                        onMoveDown: shiftIndex < shiftDefinitions.length - 1 ? () => onMoveShift(shift.id, 1) : undefined,
+                                                        onMoveDown: !isLastShift ? () => onMoveShift(shift.id, 1) : undefined,
                                                         moving: movingShiftId !== null,
+                                                    })}
+                                                    {...(onUpdateShiftAppearance && {
+                                                        // The last shift has nothing under it
+                                                        ...(!isLastShift && {
+                                                            divider: shift.divider_below,
+                                                            onDividerChange: divider => onUpdateShiftAppearance(shift.id, { divider_below: divider }),
+                                                        }),
+                                                        color: shift.color,
+                                                        onColorChange: color => onUpdateShiftAppearance(shift.id, { color }),
+                                                        saving: savingAppearanceId !== null,
                                                     })}
                                                 />
                                             )}
@@ -200,6 +225,7 @@ export default function ScheduleGrid({
                                             dateStr={dateStr}
                                             slotIndex={slotIndex}
                                             dividerClass={dividerClass}
+                                            background={background}
                                             cellAssignments={assignmentsByCell[cellKey] ?? []}
                                             required={required}
                                             employeesMap={employeesMap}

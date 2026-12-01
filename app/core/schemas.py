@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator, mo
 from typing import Annotated, Any, List, Literal, Optional, Union
 from datetime import date, datetime
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR
-from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, SoftPreference
+from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, ShiftDivider, SoftPreference
 from app.core.shift_timing import normalize_clock
 
 
@@ -301,6 +301,10 @@ class ShiftDefinitionUpdate(BaseModel):
     end_time: Optional[ShiftHours] = None
     # Display order within the location (see ShiftDefinition.sort_order)
     sort_order: Optional[int] = Field(default=None, ge=0)
+    # The board's look of the shift (see ShiftDefinition.divider_below / color).
+    # An explicit null color clears it; null on any other field means "no change"
+    divider_below: Optional[ShiftDivider] = None
+    color: Optional[HexColor] = None
 
 class ShiftDefinitionResponse(ShiftDefinitionBase):
     """
@@ -313,6 +317,9 @@ class ShiftDefinitionResponse(ShiftDefinitionBase):
     constraint_group_id: int
     # Display order within the location; lists come sorted by it, then by the hours
     sort_order: int
+    # The line the board draws under the shift, and its background colour (hex without '#', None: none)
+    divider_below: ShiftDivider
+    color: Optional[str] = None
     # From the start time: morning from 04:00, evening from 12:00, night from 21:00.
     # None for a shift saved with invalid hours
     category: Optional[ShiftCategory] = None
