@@ -6,9 +6,11 @@ WORKDIR /frontend
 COPY frontend/package*.json ./
 RUN npm install
 
-# Copy frontend source and build the application
+# Copy frontend source and build the application.
+# Vite only: the type check (tsc -b, part of "npm run build") needs more memory than the server has
+# to spare. Run "npm run typecheck" locally before deploying.
 COPY frontend/ ./
-RUN npm run build
+RUN npx vite build
 
 # Stage 2: Python Backend
 FROM python:3.10-slim

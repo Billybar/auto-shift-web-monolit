@@ -22,8 +22,11 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
+    # Localhost only: Docker-published ports skip the server's firewall, so "5432:5432" would open the
+    # database to the internet. The app reaches it over the compose network; local debugging uses
+    # localhost:5432, and a remote DB tool goes through an SSH tunnel (ssh -L 5432:localhost:5432 <server>).
     ports:
-      - "5432:5432"  # Maps local port 5432 to container port 5432
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data  # Persists data even if container is deleted
 

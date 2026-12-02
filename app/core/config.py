@@ -15,6 +15,10 @@ load_dotenv()
 # Environment mode: "production" drops the localhost origins from CORS
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 
+# Hot reload for `python main.py` (the Dockerfile's command): local development with the source
+# bind-mounted only. It adds a file watcher and a second app process, so production leaves it off.
+UVICORN_RELOAD = os.getenv("UVICORN_RELOAD", "false").lower() == "true"
+
 # Database connection string
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 if not DATABASE_URL:

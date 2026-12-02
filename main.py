@@ -152,6 +152,6 @@ if os.path.exists(frontend_path):
 else:
     logging.warning("Frontend static folder not found. React app will not be served.")
 
-# For direct execution via Python (for debugging)
+# For direct execution via Python: the Dockerfile's command. Reload only when UVICORN_RELOAD is set (local dev)
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=config.UVICORN_RELOAD)

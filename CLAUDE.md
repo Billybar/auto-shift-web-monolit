@@ -34,9 +34,9 @@ The backend uses a CP-SAT solver to generate weekly schedules from employee cons
 - EAS builds (`eas.json`)
 
 **Infra**
-- `Dockerfile` has two stages: Node 20 builds `frontend/`, then the Python 3.10 image copies `dist/` into `/app/static` and runs `python main.py`. FastAPI serves the SPA.
-- `docker-compose.yml` runs the `auto-shift` app (`${HOST_PORT}:8000`) and `db` (postgres:15 on a `postgres_data` named volume). Settings come from `.env`.
-- `docker-compose.override.yml` bind-mounts the source for local development.
+- `Dockerfile` has two stages: Node 20 builds `frontend/` with `vite build` only (the production server lacks the memory for `tsc -b`, so run `npm run typecheck` locally before deploying), then the Python 3.10 image copies `dist/` into `/app/static` and runs `python main.py`. FastAPI serves the SPA.
+- `docker-compose.yml` runs the `auto-shift` app (`${HOST_PORT}:8000`) and `db` (postgres:15 on a `postgres_data` named volume, published on `127.0.0.1:5432` only: Docker-published ports skip the firewall). Settings come from `.env`.
+- `docker-compose.override.yml` (gitignored, local only) bind-mounts the source for local development and sets `UVICORN_RELOAD=true`. `python main.py` reloads only with that setting, so production runs a single process.
 - `docker-compose.test.yml` runs an isolated `db_test` with a healthcheck, plus a `sut` service that runs `pytest`.
 - `docker-compose.demo.yml` runs the public demo next to production: the same image with its own disposable DB. See "Demo instance" below.
 - `docker-compose.e2e-db.yml` (project `autoshift-e2e`, `127.0.0.1:5434`) is the throwaway Postgres of the Playwright tests; `frontend/e2e/backend.mjs` starts it and the run's teardown stops it.
