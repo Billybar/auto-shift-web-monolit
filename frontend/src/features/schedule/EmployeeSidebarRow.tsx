@@ -95,7 +95,7 @@ export default function SidebarEmployeeRow({
             {/* 2. Shift Count & Hover Grid: hover previews the week, a click opens the constraints editor.
                 The card is controlled so the click can close it: it is portaled above the page and
                 would otherwise stay over the editor until the mouse moves. */}
-            <HoverCard.Root open={isHovered} openDelay={150} closeDelay={50} onOpenChange={setIsHovered}>
+            <HoverCard.Root open={isHovered} openDelay={150} closeDelay={150} onOpenChange={setIsHovered}>
             <HoverCard.Trigger asChild>
             <button
                 type="button"
@@ -120,7 +120,9 @@ export default function SidebarEmployeeRow({
             </button>
             </HoverCard.Trigger>
 
-                {/* The Weekly Popup Grid. Radix keeps it inside the viewport (flips / shifts near the edges) */}
+                {/* The Weekly Popup Grid. Radix keeps it inside the viewport (flips / shifts near the edges);
+                    a site with many shifts is taller than the screen, so the card is capped at the free
+                    height and the table scrolls (the close delay gives the mouse time to cross into it) */}
                 {weekDates && weekDates.length > 0 && (
                     <HoverCard.Portal>
                     <HoverCard.Content
@@ -128,24 +130,26 @@ export default function SidebarEmployeeRow({
                         align="start"
                         sideOffset={10}
                         collisionPadding={8}
-                        className="bg-white border border-slate-300 shadow-2xl rounded-lg p-2 z-50 w-max min-w-[240px] cursor-default"
+                        className="bg-white border border-slate-300 shadow-2xl rounded-lg p-2 z-50 w-max min-w-[240px] cursor-default flex flex-col max-h-[var(--radix-hover-card-content-available-height)]"
                         dir="rtl"
                     >
-                        <div className="text-xs font-bold text-slate-700 mb-2 border-b pb-1">
+                        <div className="shrink-0 text-xs font-bold text-slate-700 mb-2 border-b pb-1">
                            {fullName}
                         </div>
                         {hasPendingConstraints && (
-                            <div className="mb-2 text-[11px] text-sky-700">
+                            <div className="shrink-0 mb-2 text-[11px] text-sky-700">
                                 {PENDING_CONSTRAINTS_LABEL} – מוצגת ברירת המחדל
                             </div>
                         )}
+                        {/* Only the table scrolls; the day row stays pinned (inset shadow: collapsed borders don't stick) */}
+                        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                         <table className="w-full text-center border-collapse">
                             <thead>
                                 <tr>
-                                    <th className="border border-slate-200 p-1 text-[10px] bg-slate-50 whitespace-nowrap border-b-2 border-b-slate-400">משמרת</th>
+                                    <th className="sticky top-0 z-10 border border-slate-200 p-1 text-[10px] bg-slate-50 whitespace-nowrap shadow-[inset_0_-2px_0_0_#94a3b8]">משמרת</th>
                                     {weekDates.map((date: string) => {
                                         const dayName = new Date(date).toLocaleDateString('he-IL', { weekday: 'narrow' });
-                                        return <th key={`head-${date}`} className="border border-slate-200 p-1 text-[10px] bg-slate-50 min-w-[24px] border-b-2 border-b-slate-400">{dayName}'</th>
+                                        return <th key={`head-${date}`} className="sticky top-0 z-10 border border-slate-200 p-1 text-[10px] bg-slate-50 min-w-[24px] shadow-[inset_0_-2px_0_0_#94a3b8]">{dayName}'</th>
                                     })}
                                 </tr>
                             </thead>
@@ -197,10 +201,11 @@ export default function SidebarEmployeeRow({
                                 })}
                             </tbody>
                         </table>
+                        </div>
 
                         {/* Display the weekly note if it exists */}
                         {note && (
-                            <div className="mt-2 p-2 bg-amber-50 border border-amber-200 rounded text-xs text-slate-700 whitespace-pre-wrap leading-relaxed text-right">
+                            <div className="shrink-0 max-h-24 overflow-y-auto mt-2 p-2 bg-amber-50 border border-amber-200 rounded text-xs text-slate-700 whitespace-pre-wrap leading-relaxed text-right">
                                 <span className="font-bold text-amber-800">הערה: </span>
                                 {note}
                             </div>
