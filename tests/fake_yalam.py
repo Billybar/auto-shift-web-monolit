@@ -11,8 +11,8 @@ import httpx
 
 from app.integrations import yalam_client
 
-USERNAME = "scheduler1"
-PASSWORD = "correct-horse"
+USERNAME = "scheduler1"  # ggignore: fake login for tests
+PASSWORD = "correct-horse"  # ggignore: fake login for tests
 _COOKIE = ".~.=session-1"
 
 
