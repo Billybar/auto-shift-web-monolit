@@ -6,8 +6,8 @@ import pytest
 from app.core.enums import ErrorCode
 from app.core.errors import AppError
 from app.integrations import yalam_client
-from app.integrations.yalam_client import YalamClient, YalamUnit, YalamUnitOption
-from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam
+from app.integrations.yalam_client import YalamClient, YalamExceptionCheck, YalamUnit, YalamUnitOption, YalamWeekCell
+from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, post_row, week_days
 
 UNIT = YalamUnit(customer_id=1021, branch_id=1276, comp_id=18496)
 WEEK = date(2026, 11, 29)
@@ -133,3 +133,108 @@ def test_a_given_transport_is_kept_even_with_a_proxy_set(monkeypatch):
         client.login(USERNAME, PASSWORD)
 
     assert yalam.requests_to("/login")
+
+
+# --- The work arrangement (the schedule export) ---
+
+def test_times_and_dates_are_sent_the_way_yalams_page_sends_them():
+    assert yalam_client.yalam_time("6:45") == "1970-01-01T06:45:00.000Z"
+    assert yalam_client.yalam_time("22:45") == "1970-01-01T22:45:00.000Z"
+    assert yalam_client.yalam_day(date(2026, 12, 13)) == "2026-12-13T03:00:00.000Z"
+
+
+def test_fetch_week_reads_every_cell_with_the_recorded_query():
+    yalam = FakeYalam()
+    days = week_days(date(2026, 12, 13), 2)
+    yalam.week_items = [post_row(122222, " מאבטח 1 בוקר ", 0, days, "06:45", "15:00"),
+                        post_row(122222, " מאבטח 1 בוקר ", 1, days[:1], "06:45", "15:00")]
+    uid = yalam.staff(122222, 1, days[0], 1088801, "06:45", "15:30")
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        cells = client.fetch_week(UNIT, date(2026, 12, 13))
+
+    params = dict(yalam.requests_to("/api/work-arrangement")[0].url.params)
+    assert params == {
+        "fromDate": "2026-12-13T00:00:00.000Z", "toDate": "2026-12-19T00:00:00.000Z", "siteIdsArray": "-1",
+        "employeeIdsArray": "-1", "companyIdsArray": "18496", "serviceManagerId": "-1", "supervisorId": "-1",
+        "branchId": "-1", "hideEmpty": "0",
+    }
+    assert len(cells) == 3
+    staffed = next(c for c in cells if c.employee_uniq_id is not None)
+    assert staffed == YalamWeekCell(
+        site_id=122222, site_name="מאבטח 1 בוקר", slot=1, day=days[0], employee_uniq_id=1088801,
+        employee_name="emp 1088801", start="06:45", end="15:30", standard_start="06:45", standard_end="15:00",
+        unique_id=uid,
+    )
+    assert all(c.unique_id == 0 and c.employee_name == "" for c in cells if c is not staffed)
+
+
+def test_save_shift_sends_the_recorded_payload_and_returns_the_uid():
+    yalam = FakeYalam()
+    day = date(2026, 12, 13)
+    yalam.week_items = [post_row(122222, "מאבטח 1 בוקר", 0, [day], "06:45", "15:00")]
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        uid = client.save_shift(0, 122222, 1033862, day, "06:45", "15:30", "06:45", "15:00")
+
+    assert yalam.bodies_to("/UpdateShift") == [{
+        "UID": 0, "SiteUniqID": 122222, "EmpUniqID": 1033862,
+        "EnterTime": "1970-01-01T06:45:00.000Z", "ExitTime": "1970-01-01T15:30:00.000Z",
+        "TekenEnter": "1970-01-01T06:45:00.000Z", "TekenExit": "1970-01-01T15:00:00.000Z",
+        "ShiftDate": "2026-12-13T03:00:00.000Z", "isWS": 1, "NoteText": "",
+    }]
+    # Not under /api/work-arrangement: right under the API root, as Yalam's page calls it
+    assert yalam.requests_to("/UpdateShift")[0].url.path == "/YLMNochcechut/api/UpdateShift"
+    assert uid < 0 and yalam.staffed() == [(122222, 0, "13-12-2026", 1033862, "06:45", "15:30")]
+
+
+def test_check_exceptions_sends_the_recorded_payload_and_reads_the_warnings():
+    yalam = FakeYalam()
+    day = date(2026, 12, 13)
+    yalam.exception_warnings[(1033862, "2026-12-13")] = {"absenceWarn": True, "warnDesc": " חופשה "}
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        check = client.check_exceptions(0, 122222, 1033862, day, "06:45", "15:00", "06:45", "15:00")
+
+    assert yalam.bodies_to("/CheckExceptions") == [{
+        "UID": 0, "empUniqID": 1033862, "siteUniqID": 122222, "ShiftDate": "2026-12-13T03:00:00.000Z",
+        "EnterTime": "1970-01-01T06:45:00.000Z", "ExitTime": "1970-01-01T15:00:00.000Z",
+        "TekenOpen": "1970-01-01T06:45:00.000Z", "TekenClose": "1970-01-01T15:00:00.000Z", "SecSiteUniqID": None,
+    }]
+    assert check == YalamExceptionCheck(absence_warn=True, workday_warn=False, description="חופשה")
+
+
+def test_a_refused_save_fails_to_push():
+    yalam = FakeYalam()
+    yalam.fail_update_for = {1033862}
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        code = _error_code(
+            lambda: client.save_shift(0, 122222, 1033862, date(2026, 12, 13), "06:45", "15:00", "06:45", "15:00")
+        )
+
+    assert code == ErrorCode.EXTERNAL_PUSH_FAILED
+
+
+@pytest.mark.parametrize("body", [[], {"Items": [{"Site": {"Id": 1}}]}, {"Items": [
+    {"Site": {"Id": 1, "Index": 0}, "Work": {"13-12-2026": {"Employee": None, "Start": "25:00", "End": "15:00",
+                                                          "StandardStart": "06:45", "StandardEnd": "15:00"}}}
+]}])
+def test_an_unexpected_week_fails_to_fetch(body):
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    with YalamClient(transport=httpx.MockTransport(answer)) as client:
+        assert _error_code(lambda: client.fetch_week(UNIT, date(2026, 12, 13))) == ErrorCode.EXTERNAL_FETCH_FAILED
+
+
+def test_an_unexpected_exception_check_fails_to_push():
+    with YalamClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[[{"TotalCount": 0}]]))) as client:
+        code = _error_code(
+            lambda: client.check_exceptions(0, 1, 2, date(2026, 12, 13), "06:45", "15:00", "06:45", "15:00")
+        )
+    assert code == ErrorCode.EXTERNAL_PUSH_FAILED

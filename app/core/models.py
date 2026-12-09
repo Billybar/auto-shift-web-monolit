@@ -586,3 +586,35 @@ class ExternalAccount(Base):
 
     # One saved login per user and system
     __table_args__ = (UniqueConstraint("user_id", "source", name="uq_external_accounts_user_source"),)
+
+
+class YalamPostLink(Base):
+    """
+    Which of the location's shifts a Yalam post (עמדה) holds, for the schedule export. One row per
+    (post, shift, role); a row without a role takes every role of the shift, and a shift's role rows win
+    over it. A post may hold several shifts, and a shift may fill several posts (in the posts' order).
+    Posts with no row are never touched by the export.
+    """
+    __tablename__ = "yalam_post_links"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("locations.id", ondelete="CASCADE", name="fk_yalam_post_links_location_id"), index=True
+    )
+    # The post's id in Yalam (Site.Id) and its name when linked, for showing a post Yalam no longer lists
+    yalam_site_id: Mapped[int] = mapped_column(Integer)
+    yalam_site_name: Mapped[str] = mapped_column(String)
+    shift_id: Mapped[int] = mapped_column(
+        ForeignKey("shift_definitions.id", ondelete="CASCADE", name="fk_yalam_post_links_shift_id"), index=True
+    )
+    position_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("positions.id", ondelete="CASCADE", name="fk_yalam_post_links_position_id"), nullable=True
+    )
+
+    __table_args__ = (
+        # NULLS NOT DISTINCT: one "every role" row per post and shift
+        UniqueConstraint(
+            "location_id", "yalam_site_id", "shift_id", "position_id",
+            name="uq_yalam_post_links_post_shift_position", postgresql_nulls_not_distinct=True,
+        ),
+    )

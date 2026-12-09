@@ -16,6 +16,7 @@ import * as externalAccounts from './externalAccounts';
 import * as locations from './locations';
 import * as positions from './positions';
 import * as shiftDefinitions from './shiftDefinitions';
+import * as yalamExport from './yalamExport';
 
 vi.mock('./client', () => ({
     apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -87,6 +88,16 @@ const ROWS: [string, () => Promise<unknown>, Method, unknown[]][] = [
         ['/api/external-accounts/yalam/units', { timeout: 60_000 }]],
     ['locations.setLocationYalamUnit', () => locations.setLocationYalamUnit(5, BODY), 'put',
         ['/api/locations/5/yalam-unit', BODY]],
+    ['yalamExport.getYalamPosts', () => yalamExport.getYalamPosts(5, WEEK), 'get',
+        ['/api/locations/5/yalam-export/posts', { params: { start_of_week: WEEK }, timeout: 60_000 }]],
+    ['yalamExport.getYalamPostLinks', () => yalamExport.getYalamPostLinks(5), 'get',
+        ['/api/locations/5/yalam-export/links']],
+    ['yalamExport.saveYalamPostLinks', () => yalamExport.saveYalamPostLinks(5, []), 'put',
+        ['/api/locations/5/yalam-export/links', { links: [] }]],
+    ['yalamExport.previewYalamExport', () => yalamExport.previewYalamExport(5, WEEK), 'post',
+        ['/api/locations/5/yalam-export/preview', { start_of_week: WEEK }, { timeout: 60_000 }]],
+    ['yalamExport.applyYalamExport', () => yalamExport.applyYalamExport(5, WEEK), 'post',
+        ['/api/locations/5/yalam-export/apply', { start_of_week: WEEK }, { timeout: 180_000 }]],
     ['constraints.saveDefaultConstraints', () => constraints.saveDefaultConstraints(7, []), 'put',
         ['/api/constraints/defaults', { constraints: [] }, { params: { employee_id: 7 } }]],
     ['constraints.getConstraintSubmissionStatus', () => constraints.getConstraintSubmissionStatus(5, WEEK), 'get',

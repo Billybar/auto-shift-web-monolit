@@ -23,7 +23,7 @@ from app.core.models import (
     ExternalAccount,
     Location, LocationWeights,
     Organization, Position, ScheduleWeek, ShiftDefinition, ShiftDemand, ShiftDemandOverride, User, WeeklyConstraint,
-    WeeklyNote, user_clients_association, user_locations_association,
+    WeeklyNote, YalamPostLink, user_clients_association, user_locations_association,
 )
 from app.core.security import get_password_hash
 from app.services import position_service, shift_demand_service
@@ -312,6 +312,7 @@ def delete_sandbox(db: Session, org_id: int) -> None:
     db.execute(delete(Employee).where(Employee.id.in_(employee_ids)))
     for model in (ShiftDemandOverride, ShiftDemand):
         db.execute(delete(model).where(model.shift_definition_id.in_(shift_ids)))
+    db.execute(delete(YalamPostLink).where(YalamPostLink.location_id.in_(location_ids)))
     for model in (ShiftDefinition, ConstraintGroup, Position, LocationWeights):
         db.execute(delete(model).where(model.location_id.in_(location_ids)))
     db.execute(delete(Location).where(Location.id.in_(location_ids)))

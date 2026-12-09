@@ -10,6 +10,7 @@ import { UserRole } from '@/types';
 import { useAuth } from '@/context/useAuth';
 import { useAppLocation } from '@/context/useAppLocation';
 import { useConfirm } from '@/context/confirmContext';
+import { useDemo } from '@/features/demo/hooks/useDemo';
 
 import { useScheduleWeek } from './hooks/scheduleWeek';
 import { useScheduleBoard } from './hooks/useScheduleBoard';
@@ -24,6 +25,7 @@ import { useShiftOrder } from './hooks/useShiftOrder';
 import { makeNameLookups, makeShortNames } from './hooks/scheduleLabels';
 import type { DragPayload, SlotTarget } from './hooks/scheduleEdits';
 import ScheduleToolbar from './components/ScheduleToolbar';
+import ExportToYalamModal from './components/ExportToYalamModal';
 import EmployeeSidebar from './EmployeeSidebar';
 import ScheduleGrid from './ScheduleGrid';
 import OptimizationWeightsModal from './OptimizationWeightsModal';
@@ -34,9 +36,13 @@ export default function SchedulePage() {
     const { user } = useAuth();
     // Employees only view the published board
     const isEmployee = user?.role === UserRole.EMPLOYEE;
-    const { selectedLocationId } = useAppLocation();
+    const { selectedLocationId, availableLocations } = useAppLocation();
     const locationId = selectedLocationId || null;
     const confirm = useConfirm();
+    // The demo has no Yalam connection
+    const { isEnabled: isDemo } = useDemo();
+    const location = availableLocations.find(loc => loc.id === locationId);
+    const hasYalamUnit = !!location?.yalam_comp_id;
 
     const week = useScheduleWeek();
     const board = useScheduleBoard(locationId, week, isEmployee);
@@ -67,6 +73,7 @@ export default function SchedulePage() {
     const [settingsEmployeeId, setSettingsEmployeeId] = useState<number | null>(null);
     // The employee whose constraints popup is open
     const [constraintsEmployeeId, setConstraintsEmployeeId] = useState<number | null>(null);
+    const [isExportOpen, setExportOpen] = useState(false);
 
     // Retry for the error state: reload everything the board is built from
     const reloadBoard = () => {
@@ -152,6 +159,21 @@ export default function SchedulePage() {
         await publication.setPublished(false);
     };
 
+    // Yalam gets the saved week, so unsaved edits are saved first
+    const handleOpenYalamExport = async () => {
+        if (board.isDirty) {
+            const confirmed = await confirm({
+                title: "לשמור את השינויים לפני הייצוא?",
+                description: publication.isPublished
+                    ? "ל-Yalam נשלח הסידור השמור, ולכן השינויים שבלוח יישמרו קודם. השבוע כבר מפורסם, והעובדים יראו אותם באופן מיידי."
+                    : "ל-Yalam נשלח הסידור השמור, ולכן השינויים שבלוח יישמרו קודם כטיוטה.",
+                confirmText: "שמירה והמשך",
+            });
+            if (!confirmed || !(await handleSaveSchedule(true))) return;
+        }
+        setExportOpen(true);
+    };
+
     // The slot owns the role: see hooks/scheduleEdits.ts
     const handleDrop = (payload: DragPayload, target: SlotTarget) => {
         if (!board.drop(payload, target)) {
@@ -213,6 +235,12 @@ export default function SchedulePage() {
                         onPublish: handlePublish,
                         onUnpublish: handleUnpublish,
                         isUpdatingPublication: publication.isUpdating,
+                        yalamExport: isDemo ? undefined : {
+                            onExport: () => void handleOpenYalamExport(),
+                            disabledReason: hasYalamUnit
+                                ? null
+                                : 'יש לבחור קודם את היחידה של האתר ב-Yalam (בדף האילוצים: ייבוא אילוצים ← סנכרון מ-Yalam)',
+                        },
                     } : undefined}
                 />
 
@@ -302,6 +330,16 @@ export default function SchedulePage() {
                     // The last check was run against the old constraints. The save itself refreshes
                     // the sidebar (hover cards, "not submitted" corners).
                     onSaved={scheduleCheck.clear}
+                />
+            )}
+
+            {canEdit && isExportOpen && (
+                <ExportToYalamModal
+                    locationId={locationId}
+                    weekStart={week.startDate}
+                    shifts={board.shifts}
+                    positions={board.positions}
+                    onClose={() => setExportOpen(false)}
                 />
             )}
 

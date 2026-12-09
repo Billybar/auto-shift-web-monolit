@@ -503,6 +503,78 @@ export interface YalamUnitOption extends YalamUnit {
     comp_name: string;
 }
 
+// --------------------------------
+// Schedule export to Yalam (/api/locations/{id}/yalam-export)
+// --------------------------------
+
+/** A post (עמדה) of the location's Yalam unit, as Yalam lists it for a week. */
+export interface YalamPost {
+    site_id: number;
+    name: string;
+    // The post's standard hours, "HH:MM"
+    standard_start: string;
+    standard_end: string;
+    // How many employees it takes on its busiest day
+    slots: number;
+    // The days of the week it has cells on, "YYYY-MM-DD"
+    days: string[];
+    // The location's one shift with exactly the post's hours
+    suggested_shift_id: number | null;
+}
+
+/** A Yalam post holding one of the location's shifts; position_id null = every role of the shift. */
+export interface YalamPostLink {
+    yalam_site_id: number;
+    yalam_site_name: string;
+    shift_id: number;
+    position_id: number | null;
+}
+
+/** Why one of our shifts isn't sent to Yalam. */
+export type YalamExportSkipReason =
+    | 'not_linked'
+    | 'no_yalam_code'
+    | 'not_in_yalam_unit'
+    | 'invalid_hours'
+    | 'no_cell_that_day'
+    | 'no_free_slot'
+    | 'absent';
+
+/** One shift in an export's result. */
+export interface YalamExportItem {
+    // Ours; null for a shift that is only in Yalam
+    employee_id: number | null;
+    employee_name: string;
+    date: string;
+    shift_id: number | null;
+    yalam_site_id: number | null;
+    yalam_site_name: string;
+    // The hours sent, "HH:MM" (a Yalam-only shift: its hours in Yalam)
+    start: string;
+    end: string;
+    // The hours in Yalam now, for an update
+    yalam_start: string | null;
+    yalam_end: string | null;
+    reason: YalamExportSkipReason | null;
+    // Yalam's warning text, when it gave one
+    detail: string;
+}
+
+/** What an export would do (preview) or did (apply). Shifts only in Yalam are never removed. */
+export interface YalamExportResult {
+    start_of_week: string;
+    applied: boolean;
+    added: YalamExportItem[];
+    updated: YalamExportItem[];
+    unchanged: YalamExportItem[];
+    skipped: YalamExportItem[];
+    yalam_only: YalamExportItem[];
+    // Apply only: the saves Yalam refused or didn't answer
+    failed: YalamExportItem[];
+    // Apply only: saved, but Yalam warned
+    warnings: YalamExportItem[];
+}
+
 // Result of POST /api/constraints/import-html (constraints_import_service.process_external_constraints)
 export interface ImportConstraintsResult {
     status: 'success';
@@ -595,7 +667,8 @@ export type ErrorCode =
     | 'external_two_factor'
     | 'external_fetch_failed'
     | 'external_unit_not_set'
-    | 'external_rate_limited';
+    | 'external_rate_limited'
+    | 'external_push_failed';
 
 // Error body returned by the API. `detail` is a developer-facing string, or a list of
 // field errors for request validation (422). `code` and `params` come only with AppError.

@@ -87,6 +87,7 @@ const MESSAGES_BY_CODE: Record<ErrorCode, string | ((params: Record<string, unkn
     external_fetch_failed: 'לא התקבלו נתונים מ-Yalam. נסה שוב בעוד מספר דקות.',
     external_unit_not_set: 'יש לבחור את היחידה ב-Yalam שממנה האתר מסנכרן אילוצים.',
     external_rate_limited: 'בוצעו יותר מדי התחברויות ל-Yalam. נסה שוב בעוד כרבע שעה.',
+    external_push_failed: 'Yalam לא שמרה את המשמרת. נסה שוב בעוד מספר דקות.',
 };
 
 const kindFromStatus = (status: number): AppErrorKind => {

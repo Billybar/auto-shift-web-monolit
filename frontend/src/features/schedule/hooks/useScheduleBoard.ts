@@ -124,6 +124,8 @@ export function useScheduleBoard(locationId: number | null, week: BoardWeek, isE
         employees,
         employeesMap,
         assignments,
+        // The board has edits that aren't saved
+        isDirty: draft.key === boardKey && draft.assignments !== null,
         // null when it failed to load
         previousDayAssignments: previousDayQuery.isLoadingError ? null : (previousDayQuery.data ?? NO_ASSIGNMENTS),
         ...loadStatus(shiftsQuery, positionsResult, employeesResult, weekQuery),

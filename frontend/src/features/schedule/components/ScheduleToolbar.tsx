@@ -1,5 +1,5 @@
 // src/features/schedule/components/ScheduleToolbar.tsx
-import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck } from 'lucide-react';
+import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import IconButton from '@/components/ui/IconButton';
@@ -18,6 +18,12 @@ interface ScheduleActions {
     onPublish: () => void;
     onUnpublish: () => void;
     isUpdatingPublication: boolean;
+    // The export to Yalam; missing where it isn't offered (the demo)
+    yalamExport?: {
+        onExport: () => void;
+        // Why it can't run now (no Yalam unit), shown as the tooltip
+        disabledReason: string | null;
+    };
 }
 
 interface ScheduleToolbarProps {
@@ -72,9 +78,11 @@ function ActionButtons({
     onPublish,
     onUnpublish,
     isUpdatingPublication,
+    yalamExport,
 }: ScheduleActions) {
     return (
         <div className="flex space-x-3 space-x-reverse">
+
             <Button
                 onClick={onTuneWeights}
                 disabled={!canTuneWeights}
@@ -129,6 +137,19 @@ function ActionButtons({
                 >
                     {!isUpdatingPublication && <Send size={18} />}
                     פרסום
+                </Button>
+            )}
+
+            {/* After the week is final: into Yalam's draft */}
+            {yalamExport && (
+                <Button
+                    onClick={yalamExport.onExport}
+                    disabled={!!yalamExport.disabledReason || isSaving || isGenerating}
+                    title={yalamExport.disabledReason ?? undefined}
+                    variant="outline"
+                >
+                    <Upload size={18} />
+                    ייצוא ל-Yalam
                 </Button>
             )}
         </div>

@@ -1,7 +1,7 @@
 """
-The Yalam (Panther) web API, as its own site calls it: sign in, list the units a login can see, and
-read one week of constraints and absences. A signed-in session is an HttpOnly cookie, kept by the
-httpx client between calls.
+The Yalam (Panther) web API, as its own site calls it: sign in, list the units a login can see,
+read one week of constraints and absences, and read and fill one week of the work arrangement (the
+schedule export). A signed-in session is an HttpOnly cookie, kept by the httpx client between calls.
 
 Failures become AppErrors the scheduler can act on: a wrong login, a login with two-factor
 authentication (it needs a code the server can't type), or Yalam not answering as expected.
@@ -14,7 +14,7 @@ proxy's password and is never logged.
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, List, Optional
 
 import httpx
@@ -51,8 +51,57 @@ class YalamUnitOption:
     comp_name: str
 
 
+@dataclass(frozen=True)
+class YalamWeekCell:
+    """
+    One cell of Yalam's work arrangement: a post (site) × slot × day. A post with 2 slots has 2 cells a
+    day; a day with no cell means the post isn't staffed that day. Hours are "HH:MM".
+    """
+    site_id: int
+    site_name: str
+    slot: int
+    day: date
+    employee_uniq_id: Optional[int]  # None: the cell is free
+    employee_name: str
+    start: str
+    end: str
+    standard_start: str
+    standard_end: str
+    unique_id: int  # 0 for a free cell; the shift's UID otherwise
+
+
+@dataclass(frozen=True)
+class YalamExceptionCheck:
+    """Yalam's warnings before a save: the employee is absent that day, or works another shift then."""
+    absence_warn: bool
+    workday_warn: bool
+    description: str
+
+
 def _fetch_failed(what: str) -> AppError:
     return AppError(ErrorCode.EXTERNAL_FETCH_FAILED, f"Yalam did not return the {what}", status_code=502)
+
+
+def _push_failed(what: str) -> AppError:
+    return AppError(ErrorCode.EXTERNAL_PUSH_FAILED, f"Yalam did not accept the {what}", status_code=502)
+
+
+def yalam_time(hhmm: str) -> str:
+    """A time of day as Yalam's page sends it: "06:45" → "1970-01-01T06:45:00.000Z"."""
+    return f"1970-01-01T{_hhmm(hhmm)}:00.000Z"
+
+
+def _hhmm(value: str) -> str:
+    """Yalam's "6:45" or "06:45:00" as "06:45"; raises ValueError for anything else."""
+    hours, minutes = str(value).strip().split(":")[:2]
+    if not (0 <= int(hours) < 24 and 0 <= int(minutes) < 60):
+        raise ValueError("time out of range")
+    return f"{int(hours):02d}:{int(minutes):02d}"
+
+
+def yalam_day(day: date) -> str:
+    """A shift's date as Yalam's page sends it (Israel's midnight, in UTC hours)."""
+    return f"{day.isoformat()}T03:00:00.000Z"
 
 
 def _week_range(start_of_week: date) -> dict:
@@ -161,7 +210,110 @@ class YalamClient:
             "employeeIdsArray": _ALL,
         }, "absences")
 
+    def fetch_week(self, unit: YalamUnit, start_of_week: date) -> List[YalamWeekCell]:
+        """The unit's work arrangement for the week: every post's cells, staffed or free."""
+        body = self._get_json("", {
+            **_week_range(start_of_week),
+            "siteIdsArray": _ALL,
+            "employeeIdsArray": _ALL,
+            "companyIdsArray": unit.comp_id,
+            "serviceManagerId": _ALL,
+            "supervisorId": _ALL,
+            "branchId": _ALL,
+            "hideEmpty": 0,
+        }, "work arrangement")
+
+        cells = []
+        try:
+            for item in body["Items"]:
+                site = item["Site"]
+                site_id = int(site["Id"])
+                site_name = str(site.get("Name") or "").strip()
+                slot = int(site.get("Index") or 0)
+                for key, cell in item["Work"].items():
+                    employee = cell.get("Employee")
+                    cells.append(YalamWeekCell(
+                        site_id=site_id,
+                        site_name=site_name,
+                        slot=slot,
+                        day=datetime.strptime(key, "%d-%m-%Y").date(),
+                        employee_uniq_id=int(employee["Id"]) if employee else None,
+                        employee_name=str(employee.get("Name") or "").strip() if employee else "",
+                        start=_hhmm(cell["Start"]),
+                        end=_hhmm(cell["End"]),
+                        standard_start=_hhmm(cell["StandardStart"]),
+                        standard_end=_hhmm(cell["StandardEnd"]),
+                        unique_id=int(cell.get("UniqueId") or 0),
+                    ))
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            logger.warning(f"Yalam's work arrangement has an unexpected shape: {type(e).__name__}")
+            raise _fetch_failed("work arrangement") from e
+        return cells
+
+    def check_exceptions(
+            self, uid: int, site_id: int, emp_uniq_id: int, day: date, start: str, end: str,
+            standard_start: str, standard_end: str,
+    ) -> YalamExceptionCheck:
+        """Yalam's own check before a save (its page runs it first): absence and double-shift warnings."""
+        body = self._post("/CheckExceptions", {
+            "UID": uid,
+            "empUniqID": emp_uniq_id,
+            "siteUniqID": site_id,
+            "ShiftDate": yalam_day(day),
+            "EnterTime": yalam_time(start),
+            "ExitTime": yalam_time(end),
+            "TekenOpen": yalam_time(standard_start),
+            "TekenClose": yalam_time(standard_end),
+            "SecSiteUniqID": None,
+        }, "exception check")
+
+        # The answer is a list of result sets; the warnings are the one row with absenceWarn
+        rows = [row for result in (body if isinstance(body, list) else []) if isinstance(result, list)
+                for row in result if isinstance(row, dict) and "absenceWarn" in row]
+        if not rows:
+            logger.warning("Yalam answered the exception check with an unexpected body")
+            raise _push_failed("exception check")
+        row = rows[0]
+        return YalamExceptionCheck(
+            absence_warn=bool(row.get("absenceWarn")),
+            workday_warn=bool(row.get("workdayWarn")),
+            description=str(row.get("warnDesc") or "").strip(),
+        )
+
+    def save_shift(
+            self, uid: int, site_id: int, emp_uniq_id: int, day: date, start: str, end: str,
+            standard_start: str, standard_end: str,
+    ) -> int:
+        """
+        Puts the employee in the post on the day (uid 0: Yalam takes the post's next free slot), or
+        changes the shift with that uid. Returns the shift's uid. The shift stays a draft until published.
+        """
+        body = self._post("/UpdateShift", {
+            "UID": uid,
+            "SiteUniqID": site_id,
+            "EmpUniqID": emp_uniq_id,
+            "EnterTime": yalam_time(start),
+            "ExitTime": yalam_time(end),
+            "TekenEnter": yalam_time(standard_start),
+            "TekenExit": yalam_time(standard_end),
+            "ShiftDate": yalam_day(day),
+            "isWS": 1,
+            "NoteText": "",
+        }, "shift")
+        try:
+            return int(body[0]["resUID"])
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            logger.warning(f"Yalam answered a shift save with an unexpected body: {type(e).__name__}")
+            raise _push_failed("shift") from e
+
     def _get_list(self, path: str, params: dict, what: str) -> List[Any]:
+        body = self._get_json(path, params, what)
+        if not isinstance(body, list) or not all(isinstance(item, dict) for item in body):
+            logger.warning(f"Yalam answered the {what} request with an unexpected body")
+            raise _fetch_failed(what)
+        return body
+
+    def _get_json(self, path: str, params: dict, what: str) -> Any:
         try:
             response = self._http.get(_WORK_ARRANGEMENT + path, params=params)
         except httpx.HTTPError as e:
@@ -169,10 +321,22 @@ class YalamClient:
             raise _fetch_failed(what) from e
 
         body = self._json_or_none(response) if response.status_code == 200 else None
-        if not isinstance(body, list) or not all(isinstance(item, dict) for item in body):
+        if body is None:
             logger.warning(f"Yalam answered the {what} request with {response.status_code} and an unexpected body")
             raise _fetch_failed(what)
         return body
+
+    def _post(self, path: str, payload: dict, what: str) -> Any:
+        # The writes sit right under BASE_URL, not under the work-arrangement path
+        try:
+            response = self._http.post(path, json=payload)
+        except httpx.HTTPError as e:
+            logger.warning(f"Yalam request to save the {what} failed: {type(e).__name__}")
+            raise _push_failed(what) from e
+        if response.status_code != 200:
+            logger.warning(f"Yalam answered the {what} save with {response.status_code}")
+            raise _push_failed(what)
+        return self._json_or_none(response)
 
     @staticmethod
     def _json_or_none(response: httpx.Response) -> Any:

@@ -74,3 +74,4 @@ class ErrorCode(str, enum.Enum):
     EXTERNAL_FETCH_FAILED = "external_fetch_failed"
     EXTERNAL_UNIT_NOT_SET = "external_unit_not_set"
     EXTERNAL_RATE_LIMITED = "external_rate_limited"
+    EXTERNAL_PUSH_FAILED = "external_push_failed"

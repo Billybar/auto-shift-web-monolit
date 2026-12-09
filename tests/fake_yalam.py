@@ -3,9 +3,15 @@ A stand-in for Yalam's web API, answering the way the real one did when inspecte
 a wrong login is a 200 without success: true, and a request without the session cookie is a 401.
 Hand `transport` to YalamClient; `requests` records every request it got, and `on_request` (if set)
 runs at the start of each one.
+
+The work arrangement (recorded 2026-12-09): `week_items` is the week's Items, built with `post_row`;
+`UpdateShift` writes into them the way Yalam does (an add takes the post's first free slot that day),
+`exception_warnings` sets CheckExceptions' answer per (EmpUniqID, "YYYY-MM-DD"), and `fail_update_for`
+makes UpdateShift answer 500 for an EmpUniqID.
 """
 import json
-from typing import Callable, List, Optional
+from datetime import date, timedelta
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 import httpx
 
@@ -14,6 +20,30 @@ from app.integrations import yalam_client
 USERNAME = "scheduler1"  # ggignore: fake login for tests
 PASSWORD = "correct-horse"  # ggignore: fake login for tests
 _COOKIE = ".~.=session-1"
+
+
+def post_row(site_id: int, name: str, slot: int, days: List[date], start: str, end: str) -> dict:
+    """One row of the work arrangement: a post's slot, free on the given days."""
+    return {
+        "Site": {"Id": site_id, "Name": name, "Index": slot, "AutoCopyWS": False, "SiteDisplayOrder": 1},
+        "Work": {
+            day.strftime("%d-%m-%Y"): {
+                "Index": slot, "Employee": None, "Start": start, "End": end, "StandardStart": start,
+                "StandardEnd": end, "UniqueId": 0, "NoteText": None, "publishTime": None, "CubeRank": 1,
+                "ExtraUid": None, "isShiftConfirmed": 1,
+            }
+            for day in days
+        },
+    }
+
+
+def week_days(sunday: date, count: int = 7) -> List[date]:
+    return [sunday + timedelta(days=i) for i in range(count)]
+
+
+def _clock(iso: str) -> str:
+    # "1970-01-01T06:45:00.000Z" -> "06:45"
+    return iso[11:16]
 
 
 class FakeYalam:
@@ -26,6 +56,11 @@ class FakeYalam:
         self.customers = [{"CustomerID": 1021, "CustomerName": "לקוח"}]
         self.branches = [{"branchID": 1276, "branchName": "סניף"}]
         self.comps = [{"CompID": 18496, "CompName": "יחידה א"}, {"CompID": 18497, "CompName": "יחידה ב"}]
+        self.week_items: List[dict] = []
+        self.exception_warnings: Dict[Tuple[int, str], dict] = {}
+        self.fail_update_for: Set[int] = set()
+        self.names: Dict[int, str] = {}
+        self._next_uid = 26340000
         self.requests: List[httpx.Request] = []
         self.on_request: Optional[Callable[[], None]] = None
         self.transport = httpx.MockTransport(self._handle)
@@ -35,6 +70,55 @@ class FakeYalam:
 
     def requests_to(self, path: str) -> List[httpx.Request]:
         return [r for r in self.requests if r.url.path.endswith(path)]
+
+    def bodies_to(self, path: str) -> List[dict]:
+        return [json.loads(r.content) for r in self.requests_to(path)]
+
+    def staff(self, site_id: int, slot: int, day: date, emp_uniq_id: int, start: str, end: str) -> int:
+        """Puts an employee in a cell, as if a manager had entered them in Yalam. Returns the shift's UID."""
+        cell = self._cell(site_id, slot, day)
+        self._next_uid += 1
+        cell.update(Employee={"Id": emp_uniq_id, "Name": self.names.get(emp_uniq_id, f"emp {emp_uniq_id}")},
+                    Start=start, End=end, UniqueId=-self._next_uid)
+        return -self._next_uid
+
+    def staffed(self) -> List[Tuple[int, int, str, int, str, str]]:
+        """(site, slot, "DD-MM-YYYY", EmpUniqID, start, end) of every staffed cell."""
+        return sorted(
+            (row["Site"]["Id"], row["Site"]["Index"], key, cell["Employee"]["Id"], cell["Start"], cell["End"])
+            for row in self.week_items for key, cell in row["Work"].items() if cell["Employee"]
+        )
+
+    def _cell(self, site_id: int, slot: int, day: date) -> dict:
+        row = next(r for r in self.week_items if r["Site"]["Id"] == site_id and r["Site"]["Index"] == slot)
+        return row["Work"][day.strftime("%d-%m-%Y")]
+
+    def _update_shift(self, body: dict) -> httpx.Response:
+        if body["EmpUniqID"] in self.fail_update_for:
+            return httpx.Response(500, text="error")
+        key = date.fromisoformat(body["ShiftDate"][:10]).strftime("%d-%m-%Y")
+        cells = [row["Work"][key] for row in self.week_items
+                 if row["Site"]["Id"] == body["SiteUniqID"] and key in row["Work"]]
+        if body["UID"] == 0:
+            cell = next((c for c in cells if c["Employee"] is None), None)
+            if cell is None:
+                return httpx.Response(500, text="no free slot")
+            self._next_uid += 1
+            cell["UniqueId"] = -self._next_uid
+        else:
+            cell = next(c for c in cells if c["UniqueId"] == body["UID"])
+        uniq = body["EmpUniqID"]
+        cell.update(Employee={"Id": uniq, "Name": self.names.get(uniq, f"emp {uniq}")},
+                    Start=_clock(body["EnterTime"]), End=_clock(body["ExitTime"]))
+        return httpx.Response(200, json=[{"resUID": cell["UniqueId"]}])
+
+    def _check_exceptions(self, body: dict) -> httpx.Response:
+        warn = self.exception_warnings.get((body["empUniqID"], body["ShiftDate"][:10]), {})
+        return httpx.Response(200, json=[
+            [{"TotalCount": 0}], [], [],
+            [{"absenceWarn": warn.get("absenceWarn", False), "workdayWarn": warn.get("workdayWarn", False),
+              "warnDesc": warn.get("warnDesc", "")}],
+        ])
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -52,6 +136,16 @@ class FakeYalam:
 
         if request.headers.get("cookie") != _COOKIE:
             return httpx.Response(401, json={"message": "Unauthorized"})
+
+        if path == "/UpdateShift" and request.method == "POST":
+            return self._update_shift(json.loads(request.content))
+        if path == "/CheckExceptions" and request.method == "POST":
+            return self._check_exceptions(json.loads(request.content))
+        if path == "/api/work-arrangement" and request.method == "GET":
+            return httpx.Response(200, json={
+                "Items": self.week_items, "Dates": [], "TotalMissing": 0, "TotalCount": 0,
+                "roleMatchPolicy": 0, "canSetSiteOrder": False,
+            })
 
         answers = {
             "/api/work-arrangement/cons-customers": self.customers,

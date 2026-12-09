@@ -66,7 +66,7 @@ def _end_read_transaction(db: Session) -> None:
 
 
 @contextmanager
-def _yalam_session(db: Session, user: User, username: str, password: str) -> Iterator[YalamClient]:
+def yalam_session(db: Session, user: User, username: str, password: str) -> Iterator[YalamClient]:
     """
     A Yalam client signed in with the login. Counts against the user's sign-in quota, failed or not.
     Ends the DB read transaction first (see _end_read_transaction).
@@ -107,7 +107,7 @@ def save_account(db: Session, user: User, source: ConstraintSource, username: st
     """
     _require_supported(source)
     username = username.strip()
-    with _yalam_session(db, user, username, password):
+    with yalam_session(db, user, username, password):
         pass  # Signing in is the check
 
     account = get_account(db, user, source)
@@ -130,7 +130,7 @@ def delete_account(db: Session, user: User, source: ConstraintSource) -> None:
         logger.info(f"User {user.id} disconnected their {source.value} account")
 
 
-def _require_account(db: Session, user: User, source: ConstraintSource) -> tuple:
+def require_account(db: Session, user: User, source: ConstraintSource) -> tuple:
     """The saved login and its decrypted password; refuses when there is none, or it can't be read."""
     account = get_account(db, user, source)
     if account is None:
@@ -153,8 +153,8 @@ def _require_account(db: Session, user: User, source: ConstraintSource) -> tuple
 
 def list_yalam_units(db: Session, user: User) -> List[YalamUnitOption]:
     """The Yalam units the user's saved login can see."""
-    account, password = _require_account(db, user, ConstraintSource.YALAM)
-    with _yalam_session(db, user, account.username, password) as yalam:
+    account, password = require_account(db, user, ConstraintSource.YALAM)
+    with yalam_session(db, user, account.username, password) as yalam:
         return yalam.list_units()
 
 
@@ -162,6 +162,18 @@ def yalam_unit_of(location: Location) -> Optional[YalamUnit]:
     """The Yalam unit the location imports, or None when it wasn't picked yet."""
     ids = (location.yalam_customer_id, location.yalam_branch_id, location.yalam_comp_id)
     return YalamUnit(*ids) if all(i is not None for i in ids) else None
+
+
+def require_yalam_unit(location: Location) -> YalamUnit:
+    """The location's Yalam unit; refuses with 409 when it wasn't picked yet."""
+    unit = yalam_unit_of(location)
+    if unit is None:
+        raise AppError(
+            ErrorCode.EXTERNAL_UNIT_NOT_SET,
+            "Pick the Yalam unit of this location first",
+            status_code=409,
+        )
+    return unit
 
 
 def set_yalam_unit(db: Session, location: Location, unit: YalamUnit) -> None:
@@ -182,17 +194,11 @@ def sync_week(
     _require_supported(source)
     start_of_week = default_constraints_service.week_start_of(start_of_week)
 
-    unit = yalam_unit_of(location)
-    if unit is None:
-        raise AppError(
-            ErrorCode.EXTERNAL_UNIT_NOT_SET,
-            "Pick the Yalam unit this location imports before syncing",
-            status_code=409,
-        )
-    account, password = _require_account(db, user, source)
+    unit = require_yalam_unit(location)
+    account, password = require_account(db, user, source)
     location_id = location.id
 
-    with _yalam_session(db, user, account.username, password) as yalam:
+    with yalam_session(db, user, account.username, password) as yalam:
         employees = yalam.fetch_constraints(unit, start_of_week)
         absences = yalam.fetch_absences(unit, start_of_week)
 

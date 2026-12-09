@@ -684,6 +684,86 @@ class YalamUnitOptionResponse(YalamUnitIds):
     comp_name: str
 
 # =======================
+# Schedule export to Yalam (see schedule_export_service)
+# =======================
+class YalamPostResponse(BaseModel):
+    """A post (עמדה) in the location's Yalam unit, as Yalam lists it for a week."""
+    site_id: int
+    name: str
+    # The post's standard hours, "HH:MM"
+    standard_start: str
+    standard_end: str
+    # How many employees the post takes on its busiest day
+    slots: int
+    # The days of the week the post has cells on
+    days: List[date]
+    # The location's shift with exactly the post's hours, when only one has them
+    suggested_shift_id: Optional[int] = None
+
+class YalamPostLinkItem(BaseModel):
+    """A Yalam post holding one of the location's shifts; without a role, every role of the shift."""
+    yalam_site_id: int = Field(gt=0)
+    yalam_site_name: str = Field(max_length=200)
+    shift_id: int
+    position_id: Optional[int] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+class YalamPostLinksUpdate(BaseModel):
+    """The location's full set of post links (the desired final state)."""
+    links: List[YalamPostLinkItem] = Field(max_length=500)
+
+class YalamExportRequest(BaseModel):
+    """A week to export. Any date of it; the week starts on its Sunday."""
+    start_of_week: date
+
+YalamExportSkipReason = Literal[
+    "not_linked",          # no post holds the assignment's shift and role
+    "no_yalam_code",       # the employee has no Yalam code (Employee.yalam_id)
+    "not_in_yalam_unit",   # no employee of the Yalam unit has that code
+    "invalid_hours",       # the shift's hours don't parse
+    "no_cell_that_day",    # the posts aren't staffed that day in Yalam
+    "no_free_slot",        # the posts are full that day
+    "absent",              # Yalam says the employee is absent that day (checked on export)
+]
+
+class YalamExportItem(BaseModel):
+    """One shift in an export's result."""
+    # Ours; None for a shift that is only in Yalam
+    employee_id: Optional[int] = None
+    employee_name: str
+    date: date
+    shift_id: Optional[int] = None
+    yalam_site_id: Optional[int] = None
+    yalam_site_name: str = ""
+    # The hours we send, "HH:MM" (for a Yalam-only shift: its hours in Yalam)
+    start: str
+    end: str
+    # The hours in Yalam now, for an update
+    yalam_start: Optional[str] = None
+    yalam_end: Optional[str] = None
+    reason: Optional[YalamExportSkipReason] = None
+    # Yalam's warning text, when it gave one
+    detail: str = ""
+
+class YalamExportResult(BaseModel):
+    """
+    What an export would do (preview) or did (apply). Shifts only in Yalam are never removed:
+    yalam_only lists them, for the manager to handle in Yalam.
+    """
+    start_of_week: date
+    applied: bool
+    added: List[YalamExportItem]
+    updated: List[YalamExportItem]
+    unchanged: List[YalamExportItem]
+    skipped: List[YalamExportItem]
+    yalam_only: List[YalamExportItem]
+    # Apply only: the saves Yalam refused or didn't answer
+    failed: List[YalamExportItem]
+    # Apply only: saved, but Yalam warned (e.g. the employee has another shift that day)
+    warnings: List[YalamExportItem]
+
+# =======================
 # Authentication & Tokens
 # =======================
 class Token(BaseModel):

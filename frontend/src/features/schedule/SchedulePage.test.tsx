@@ -5,6 +5,8 @@ import {
     checkSchedule, getAssignments, getSchedulePublication, saveAssignments, setSchedulePublication,
 } from '@/api/assignments';
 import { getConstraintGroups } from '@/api/constraintGroups';
+import { getDemoStatus } from '@/api/demo';
+import { getYalamPostLinks, previewYalamExport } from '@/api/yalamExport';
 import { getConstraintSubmissionStatus, getDefaultConstraints, getEmployeeConstraints } from '@/api/constraints';
 import { getEmployeesByLocation } from '@/api/employees';
 import { logError } from '@/api/errors';
@@ -54,6 +56,11 @@ vi.mock('@/api/constraints', async (importOriginal) => ({
     getEmployeeConstraints: vi.fn(),
     getDefaultConstraints: vi.fn(),
 }));
+vi.mock('@/api/yalamExport');
+vi.mock('@/api/demo', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/demo')>()),
+    getDemoStatus: vi.fn(),
+}));
 vi.mock('@/api/constraintGroups', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/constraintGroups')>()),
     getConstraintGroups: vi.fn(),
@@ -79,8 +86,11 @@ const setPublished = (isPublished: boolean) => vi.mocked(getSchedulePublication)
     location_id: locationId, week_start_date: week, is_published: isPublished,
 }));
 
+// The location's Yalam unit, which the export to Yalam needs
+const WITH_YALAM_UNIT = { yalam_customer_id: 1021, yalam_branch_id: 1276, yalam_comp_id: 18496 };
+
 const renderPage = (role: UserRole = UserRole.SCHEDULER, options: Parameters<typeof renderWithProviders>[1] = {}) =>
-    renderWithProviders(<SchedulePage />, { user: testUser(role), locations: [testLocation(LOCATION)], ...options });
+    renderWithProviders(<SchedulePage />, { user: testUser(role), locations: [testLocation(LOCATION, WITH_YALAM_UNIT)], ...options });
 
 /** The week on screen and what the page loaded for it. */
 const loadedWeek = () => {
@@ -111,6 +121,11 @@ describe('SchedulePage', () => {
         setPublished(false);
         vi.mocked(saveAssignments).mockResolvedValue({ added: 1, updated: 0, removed: 0, unchanged: 2 });
         vi.mocked(checkSchedule).mockResolvedValue({ violations: [] });
+        vi.mocked(getDemoStatus).mockResolvedValue({ enabled: false, sandbox_ttl_hours: 0 });
+        vi.mocked(getYalamPostLinks).mockResolvedValue([]);
+        vi.mocked(previewYalamExport).mockResolvedValue({
+            start_of_week: '', applied: false, added: [], updated: [], unchanged: [], skipped: [], yalam_only: [], failed: [], warnings: [],
+        });
         vi.mocked(setSchedulePublication).mockImplementation(async (locationId, week, isPublished) => ({
             location_id: locationId, week_start_date: week, is_published: isPublished,
         }));
@@ -476,6 +491,68 @@ describe('SchedulePage', () => {
             });
 
             expect(notify.warning).toHaveBeenCalledWith('העובד כבר משובץ במשמרת זו', 'אותו עובד לא יכול להופיע פעמיים באותה משמרת.');
+        });
+    });
+
+    describe('export to Yalam', () => {
+        const EXPORT = 'ייצוא ל-Yalam';
+
+        it('opens the export dialog for the week on screen', async () => {
+            vi.mocked(getYalamPostLinks).mockResolvedValue([
+                { yalam_site_id: 4001, yalam_site_name: 'מאבטח 1 בוקר', shift_id: MORNING.id, position_id: null },
+            ]);
+            const { user } = renderPage();
+
+            await user.click(await screen.findByRole('button', { name: EXPORT }));
+
+            expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Yalam/ })).toBeInTheDocument();
+            const { startDate } = loadedWeek();
+            await waitFor(() => expect(previewYalamExport).toHaveBeenCalledWith(LOCATION, startDate));
+            expect(saveAssignments).not.toHaveBeenCalled();
+        });
+
+        it('saves unsaved edits first, once confirmed', async () => {
+            const { user } = renderPage();
+            await user.click(await screen.findByRole('button', { name: 'הסר עובד' }));
+
+            const dialog = await openConfirm(user, EXPORT);
+            expect(dialog).toHaveAccessibleName('לשמור את השינויים לפני הייצוא?');
+            await user.click(within(dialog).getByRole('button', { name: 'שמירה והמשך' }));
+
+            expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Yalam/ })).toBeInTheDocument();
+            const { startDate, endDate } = loadedWeek();
+            expect(saveAssignments).toHaveBeenCalledWith(LOCATION, startDate, endDate, []);
+            // The publish flow's silent save: no toast
+            expect(notify.success).not.toHaveBeenCalled();
+        });
+
+        it("doesn't open when the edits aren't saved", async () => {
+            vi.mocked(saveAssignments).mockRejectedValue(apiError(500));
+            const { user } = renderPage();
+            await user.click(await screen.findByRole('button', { name: 'הסר עובד' }));
+
+            const dialog = await openConfirm(user, EXPORT);
+            await user.click(within(dialog).getByRole('button', { name: 'שמירה והמשך' }));
+
+            await waitFor(() => expect(notify.error).toHaveBeenCalledWith(expect.anything(), 'שמירת הסידור נכשלה'));
+            expect(screen.queryByRole('dialog', { name: /ייצוא הסידור ל-Yalam/ })).not.toBeInTheDocument();
+        });
+
+        it('needs the Yalam unit of the location', async () => {
+            renderPage(UserRole.SCHEDULER, { locations: [testLocation(LOCATION)] });
+
+            const button = await screen.findByRole('button', { name: EXPORT });
+
+            expect(button).toBeDisabled();
+            expect(button).toHaveAttribute('title', expect.stringContaining('יש לבחור קודם את היחידה של האתר ב-Yalam'));
+        });
+
+        it('is not offered in the demo', async () => {
+            vi.mocked(getDemoStatus).mockResolvedValue({ enabled: true, sandbox_ttl_hours: 24 });
+            renderPage();
+
+            await screen.findByRole('button', { name: 'שמירה' });
+            await waitFor(() => expect(screen.queryByRole('button', { name: EXPORT })).not.toBeInTheDocument());
         });
     });
 });
