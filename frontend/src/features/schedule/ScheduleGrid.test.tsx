@@ -180,7 +180,8 @@ describe('ScheduleGrid freeze', () => {
 
     /** The grid's freeze, with nothing frozen unless the test says so. */
     const makeFreeze = (overrides: Partial<NonNullable<ScheduleGridProps['freeze']>> = {}) => ({
-        isRowFrozen: () => false, isDateFrozen: () => false, isFrozen: () => false, toggleRow: vi.fn(), toggleDate: vi.fn(),
+        isRowFrozen: () => false, isDateFrozen: () => false, isFrozenByPart: () => false, isFrozen: () => false,
+        toggleRow: vi.fn(), toggleDate: vi.fn(), toggleCard: vi.fn(),
         ...overrides,
     });
 
@@ -219,5 +220,16 @@ describe('ScheduleGrid freeze', () => {
         const tooltip = (name: string) => screen.getByText(name).closest('[draggable]')!.getAttribute('title');
         expect(tooltip('Emp #8')).not.toContain('מוקפא');
         expect(tooltip('Emp #9')).toContain('מוקפא');
+    });
+
+    it('freezes a chip from its lock, unless a wider part already froze it', async () => {
+        const card = (employeeId: number) => ({ employee_id: employeeId, shift_id: MORNING.id, position_id: GUARD.id, date: SUN });
+        const freeze = makeFreeze({ isFrozen: cell => cell.employeeId === 9, isFrozenByPart: cell => cell.employeeId === 9 });
+        const { user } = renderGrid({ assignments: [card(8), card(9)], freeze });
+
+        await user.click(screen.getByRole('button', { name: `הקפאה: Emp #8 · בוקר · ${SUN_LABEL}` }));
+
+        expect(freeze.toggleCard).toHaveBeenCalledWith({ employeeId: 8, shiftId: MORNING.id, date: SUN });
+        expect(screen.queryByRole('button', { name: /Emp #9/ })).not.toBeInTheDocument();
     });
 });

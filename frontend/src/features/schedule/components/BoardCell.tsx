@@ -6,7 +6,9 @@ import IconButton from '@/components/ui/IconButton';
 import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
 import { toCssColor } from '@/lib/color';
 import type { DragPayload, Placement, SlotTarget } from '@/features/schedule/hooks/scheduleEdits';
+import { formatDayLabel } from '@/features/schedule/hooks/scheduleLabels';
 import { placementKey } from '@/features/schedule/hooks/useScheduleCheck';
+import FreezeToggle from './FreezeToggle';
 import HoursBox from './HoursBox';
 
 export interface BoardCellProps {
@@ -29,6 +31,8 @@ export interface BoardCellProps {
     isPending: boolean;
     // Auto-assign leaves this cell as it is; it can still be edited by hand
     isFrozen?: boolean;
+    // Freezes only this chip, from a lock on it; missing when a wider part is frozen, and for an employee
+    onToggleFreeze?: (placement: Placement) => void;
     // Edits; missing for an employee, who only views the board (no drag, remove button or hours editor)
     onDrop?: (payload: DragPayload, target: SlotTarget) => void;
     onRemove?: (placement: Placement) => void;
@@ -54,6 +58,7 @@ export default function BoardCell({
     onChangeSlots,
     isPending,
     isFrozen = false,
+    onToggleFreeze,
     onDrop,
     onRemove,
     onUpdateHours,
@@ -64,6 +69,8 @@ export default function BoardCell({
     const fullName = assignedEmp?.user
         ? `${assignedEmp.user.first_name} ${assignedEmp.user.last_name}`.trim()
         : `Emp #${slotAssignment?.employee_id}`;
+    const placement: Placement | undefined = slotAssignment
+        && { employeeId: slotAssignment.employee_id, shiftId: shift.id, date: dateStr };
     // Compact label on the chip; the full name goes in the tooltip
     const displayName = (slotAssignment && employeeLabels?.get(slotAssignment.employee_id)) || fullName;
 
@@ -111,7 +118,7 @@ export default function BoardCell({
             onDrop={onDrop && handleDrop}
         >
             {/* State 1: Assigned Employee Card */}
-            {hasAssignment && slotAssignment && (
+            {hasAssignment && slotAssignment && placement && (
                 <div
                     draggable={!!onDrop}
                     onDragStart={onDrop && ((e) => {
@@ -128,13 +135,13 @@ export default function BoardCell({
                     title={cardTitle}
                 >
                     <div
-                        className="w-full flex-1 flex items-center justify-center border-b border-slate-200"
+                        className={`w-full flex-1 flex items-center justify-center border-b border-slate-200 ${isFrozen && onToggleFreeze ? 'pl-5' : ''}`}
                         style={{
                             backgroundColor: toCssColor(assignedEmp?.color),
                             color: '#1e293b'
                         }}
                     >
-                        {isFrozen && <Lock size={10} className="ms-1 shrink-0" aria-hidden="true" />}
+                        {isFrozen && !onToggleFreeze && <Lock size={10} className="ms-1 shrink-0" aria-hidden="true" />}
                         <span className="text-xs font-semibold truncate px-1 w-full text-center">
                             {displayName}
                         </span>
@@ -153,18 +160,27 @@ export default function BoardCell({
                         defaultStartTime={shift.start_time}
                         defaultEndTime={shift.end_time}
                         onSave={onUpdateHours && ((start, end) => {
-                            onUpdateHours({ employeeId: slotAssignment.employee_id, shiftId: shift.id, date: dateStr }, start, end);
+                            onUpdateHours(placement, start, end);
                         })}
                     />
+                    {/* Level with the remove button, both centred on the name so the amber corner stays visible */}
+                    {onToggleFreeze && (
+                        <FreezeToggle
+                            target={`${fullName} · ${shift.name} · ${formatDayLabel(dateStr)}`}
+                            isFrozen={isFrozen}
+                            onToggle={() => onToggleFreeze(placement)}
+                            className={`absolute left-0.5 top-[7px] z-10 rounded-full border border-slate-200 bg-white p-0.5 shadow-sm ${isFrozen ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+                        />
+                    )}
                     {onRemove && (
                         <IconButton
                             label="הסר עובד"
                             tone="subtleDanger"
                             onClick={(e) => {
                                 e.stopPropagation();
-                                onRemove({ employeeId: slotAssignment.employee_id, shiftId: shift.id, date: dateStr });
+                                onRemove(placement);
                             }}
-                            className="absolute top-0.5 right-0.5 z-10 rounded-full border border-slate-200 bg-white p-0.5 shadow-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                            className="absolute top-[7px] right-0.5 z-10 rounded-full border border-slate-200 bg-white p-0.5 shadow-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                         >
                             <X size={14} />
                         </IconButton>

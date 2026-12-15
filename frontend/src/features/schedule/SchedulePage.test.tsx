@@ -406,13 +406,38 @@ describe('SchedulePage', () => {
 
             const { startDate, assignments } = loadedWeek();
             expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, {
-                assignments, rows: [{ shift_id: MORNING.id, position_id: GUARD.id }], dates: [], employee_ids: [DANA.id],
+                assignments, rows: [{ shift_id: MORNING.id, position_id: GUARD.id }], dates: [], employee_ids: [DANA.id], cards: [],
             });
 
             await user.click(screen.getByRole('button', { name: 'ביטול הקפאה' }));
             expect(screen.queryByText(/מוקפא:/)).not.toBeInTheDocument();
             await run(2);
             expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, undefined);
+        });
+
+        it('freezes a single chip, whose lock goes when the chip is removed', async () => {
+            vi.mocked(getWeeklyDemand).mockImplementation(async (_location, start) => [
+                { shift_id: MORNING.id, position_id: GUARD.id, date: start, required_employees: 1, is_override: false },
+            ]);
+            vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
+                status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
+                unfilled_slots: [], warnings: [],
+            }));
+            const { user } = renderPage();
+
+            await user.click(await screen.findByRole('button', { name: /^הקפאה: עובד 9 · / }));
+            expect(screen.getByText(/מוקפא: שיבוץ אחד/)).toBeInTheDocument();
+            await user.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+            await waitFor(() => expect(notify.success).toHaveBeenCalled());
+
+            const { startDate, assignments } = loadedWeek();
+            expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, {
+                assignments, rows: [], dates: [], employee_ids: [],
+                cards: [{ employee_id: DANA.id, shift_id: MORNING.id, date: assignments[0].date }],
+            });
+
+            await user.click(screen.getByRole('button', { name: 'הסר עובד' }));
+            expect(screen.queryByText(/מוקפא:/)).not.toBeInTheDocument();
         });
     });
 

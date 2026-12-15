@@ -4,7 +4,7 @@ import { Lock, LockOpen } from 'lucide-react';
 import IconButton from '@/components/ui/IconButton';
 
 interface FreezeToggleProps {
-    // What it freezes, by name: a row, a day or an employee
+    // What it freezes, by name: a row, a day, an employee or one card
     target: string;
     isFrozen: boolean;
     onToggle: () => void;

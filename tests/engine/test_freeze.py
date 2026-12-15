@@ -21,10 +21,15 @@ def card(employee_id, day_idx, shift_id, position_id=DEFAULT_POSITION):
     return EngineAssignment(employee_id=employee_id, shift_id=shift_id, position_id=position_id, day_idx=day_idx)
 
 
-def frozen(board, *, rows=(), days=(), employees=()):
-    """The board, with these parts frozen. A row is a shift_id, or (shift_id, position_id)."""
+def frozen(board, *, rows=(), days=(), employees=(), cards=()):
+    """The board, with these parts frozen. A row is a shift_id, or (shift_id, position_id); cards are frozen on their own."""
     rows = [row if isinstance(row, tuple) else (row, DEFAULT_POSITION) for row in rows]
-    return FreezeInput(tuple(board), frozenset(rows), frozenset(days), frozenset(employees))
+    return FreezeInput(tuple(board), frozenset(rows), frozenset(days), frozenset(employees), single(cards))
+
+
+def single(cards):
+    """The keys of cards frozen on their own."""
+    return frozenset((c.employee_id, c.day_idx, c.shift_id) for c in cards)
 
 
 def staff(*ids):
@@ -105,6 +110,54 @@ def test_cards_outside_the_frozen_parts_are_planned_again():
     assert card(1, 0, MORNING) in result.assignments
     assert card(2, 1, MORNING) not in result.assignments
     assert missing(result) == {}
+
+
+# --- A card frozen on its own ---
+
+def test_a_single_frozen_card_stays_and_the_rest_of_its_cell_is_filled():
+    """The engine alone would put 1 in role 2, the only way to fill both slots; the card keeps them in role 1."""
+    demand = {(MORNING, 0, 1): 2, (MORNING, 0, 2): 1}
+    kept = card(1, 0, MORNING, 1)
+
+    result = solve(
+        staff(1, 2, 3), SHIFTS, demand, positions={1: {1, 2}, 2: {1}, 3: {1}},
+        freeze=frozen([kept, card(2, 1, EVENING, 1)], cards=[kept]),
+    )
+
+    roles = [a.position_id for a in result.assignments]
+    assert kept in result.assignments
+    assert roles == [1, 1]
+    assert [(u.position_id, u.missing) for u in result.unfilled] == [(2, 1)]
+
+
+def test_nobody_joins_a_single_frozen_card_above_the_demand():
+    """It stays where nobody is needed, and takes the only slot where one person is."""
+    board = [card(1, 0, MORNING), card(1, 1, MORNING)]
+
+    result = solve(staff(1, 2), SHIFTS, {(MORNING, 1): 1}, freeze=frozen(board, cards=board))
+
+    assert set(result.assignments) == set(board)
+    assert missing(result) == {}
+
+
+def test_a_single_frozen_card_leaves_the_employees_other_days_open():
+    """Their minimum still counts, and a must_work the card gets in the way of is reported."""
+    kept = card(1, 0, MORNING)
+
+    result = solve(
+        staff(1), SHIFTS, {(MORNING, d): 1 for d in range(3)} | {(EVENING, 0): 1}, settings=limits(1, min_shifts=3),
+        constraints=[constraint(1, 0, [EVENING], ConstraintType.MUST_WORK)], freeze=frozen([kept], cards=[kept]),
+    )
+
+    assert set(result.assignments) == {card(1, d, MORNING) for d in range(3)}
+    assert result.lowered_min_shifts == []
+    assert result.frozen_must_work == [IgnoredMustWork(employee_id=1, shift_id=EVENING, day_idx=0)]
+
+
+def test_a_frozen_card_that_is_not_on_the_board_is_ignored():
+    result = solve(staff(1), SHIFTS, {(EVENING, 0): 1}, freeze=frozen([], cards=[card(1, 0, MORNING)]))
+
+    assert result.assignments == [card(1, 0, EVENING)]
 
 
 # --- Frozen cards that break a hard rule stay, and new placements respect it around them ---
@@ -354,6 +407,7 @@ def _random_run(seed):
         rows=[(rng.choice(shift_ids), rng.choice(roles)) for _ in range(rng.randint(0, 4))],
         days=rng.sample(WEEK, rng.randint(0, 4)),
         employees=rng.sample(ids, rng.randint(0, 3)),
+        cards=rng.sample(list(board), rng.randint(0, min(5, len(board)))),
     )
     marks = [
         constraint(rng.choice(ids), rng.choice(WEEK), rng.choice([[1], [2], [3, 4], [5]]), rng.choice(list(ConstraintType)))
@@ -391,7 +445,11 @@ def test_any_board_can_be_frozen(seed):
     freeze, result, violations = _random_run(seed)
 
     def closed(assignments):
-        return {a for a in assignments if freeze.is_closed(a.employee_id, a.day_idx, a.shift_id, a.position_id)}
+        return {
+            a for a in assignments
+            if freeze.is_closed(a.employee_id, a.day_idx, a.shift_id, a.position_id)
+            or (a.employee_id, a.day_idx, a.shift_id) in freeze.single_cards
+        }
 
     assert result.status != "FAILED"
     assert closed(result.assignments) == closed(freeze.board)

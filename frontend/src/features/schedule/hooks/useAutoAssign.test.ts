@@ -30,7 +30,7 @@ const engineResult = (overrides: Partial<AutoScheduleResult> = {}): AutoSchedule
     ...overrides,
 });
 
-const FREEZE: AutoScheduleFreeze = { assignments: DRAFT, rows: [], dates: [SUN], employee_ids: [] };
+const FREEZE: AutoScheduleFreeze = { assignments: DRAFT, rows: [], dates: [SUN], employee_ids: [], cards: [] };
 
 const renderAutoAssign = (demandMap = DEMAND, freeze?: AutoScheduleFreeze) => {
     const onDraft = vi.fn();

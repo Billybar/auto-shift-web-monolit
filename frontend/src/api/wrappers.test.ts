@@ -224,7 +224,7 @@ describe('api wrappers', () => {
         });
 
         it('generateAutoSchedule sends the frozen parts with the board', async () => {
-            const parts = { rows: [{ shift_id: 1, position_id: 3 }], dates: [WEEK], employee_ids: [7] };
+            const parts = { rows: [{ shift_id: 1, position_id: 3 }], dates: [WEEK], employee_ids: [7], cards: [{ employee_id: 8, shift_id: 1, date: WEEK }] };
 
             expect(await assignments.generateAutoSchedule(5, WEEK, { ...parts, assignments: [ASSIGNMENT] })).toBe(RESULT);
             expect(apiClient.post).toHaveBeenCalledWith('/api/assignments/auto-generate/5', { ...parts, assignments: PAYLOAD }, {

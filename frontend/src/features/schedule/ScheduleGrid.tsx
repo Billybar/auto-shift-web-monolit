@@ -45,8 +45,8 @@ export interface ScheduleGridProps {
     // Sets the line under a shift or its background colour, from its edit menu; savingAppearanceId is the one being saved
     onUpdateShiftAppearance?: (shiftId: number, patch: ShiftAppearancePatch) => void;
     savingAppearanceId?: number | null;
-    // Rows, days and employees the next auto-assign leaves as they are; a lock on each row and day
-    freeze?: Pick<ScheduleFreeze, 'isRowFrozen' | 'isDateFrozen' | 'isFrozen' | 'toggleRow' | 'toggleDate'>;
+    // What the next auto-assign leaves as it is; a lock on each row, day and chip
+    freeze?: Pick<ScheduleFreeze, 'isRowFrozen' | 'isDateFrozen' | 'isFrozenByPart' | 'isFrozen' | 'toggleRow' | 'toggleDate' | 'toggleCard'>;
 }
 
 export default function ScheduleGrid({
@@ -238,6 +238,12 @@ export default function ScheduleGrid({
                                     const required = position.is_active ? (demandMap[cellKey]?.required_employees ?? 0) : 0;
                                     const cellAssignments = assignmentsByCell[cellKey] ?? [];
                                     const canChangeSlots = !!onChangeSlots && position.is_active && cellKey in demandMap;
+                                    const freezeCell = {
+                                        shiftId: shift.id,
+                                        positionId: position.id,
+                                        date: dateStr,
+                                        employeeId: cellAssignments[slotIndex]?.employee_id,
+                                    };
 
                                     return (
                                         <BoardCell
@@ -255,12 +261,8 @@ export default function ScheduleGrid({
                                             issuesByPlacement={issuesByPlacement}
                                             onChangeSlots={canChangeSlots ? (delta) => onChangeSlots(shift.id, dateStr, position.id, delta) : undefined}
                                             isPending={!!pendingCells?.has(cellKey)}
-                                            isFrozen={freeze?.isFrozen({
-                                                shiftId: shift.id,
-                                                positionId: position.id,
-                                                date: dateStr,
-                                                employeeId: cellAssignments[slotIndex]?.employee_id,
-                                            })}
+                                            isFrozen={freeze?.isFrozen(freezeCell)}
+                                            onToggleFreeze={freeze && !freeze.isFrozenByPart(freezeCell) ? freeze.toggleCard : undefined}
                                             onDrop={onDrop}
                                             onRemove={onRemove}
                                             onUpdateHours={onUpdateHours}

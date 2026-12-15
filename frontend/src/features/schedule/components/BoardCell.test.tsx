@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DragPayload } from '@/features/schedule/hooks/scheduleEdits';
+import { formatDayLabel } from '@/features/schedule/hooks/scheduleLabels';
 import { placementKey } from '@/features/schedule/hooks/useScheduleCheck';
 import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
 import BoardCell from './BoardCell';
@@ -77,6 +78,30 @@ describe('BoardCell', () => {
             expect(cardOf('דנה לוי')).toHaveAttribute('title', 'דנה לוי\nמוקפא');
             expect(cardOf('דנה לוי')).toHaveAttribute('draggable', 'true');
             expect(screen.getByTitle('הסר עובד')).toBeInTheDocument();
+        });
+
+        it('has a lock that freezes only this chip', () => {
+            const onToggleFreeze = vi.fn();
+            const target = `דנה לוי · בוקר · ${formatDayLabel('2026-11-29')}`;
+            const { unmount } = renderCell({ onToggleFreeze });
+
+            const open = screen.getByRole('button', { name: `הקפאה: ${target}` });
+            expect(open).toHaveAttribute('aria-pressed', 'false');
+            fireEvent.click(open);
+            expect(onToggleFreeze).toHaveBeenCalledWith({ employeeId: 9, shiftId: 1, date: '2026-11-29' });
+            unmount();
+
+            renderCell({ onToggleFreeze, isFrozen: true });
+            expect(screen.getByRole('button', { name: `ביטול הקפאה: ${target}` })).toHaveAttribute('aria-pressed', 'true');
+        });
+
+        it('has no lock without a chip, or when a wider part is frozen', () => {
+            const { unmount } = renderCell({ onToggleFreeze: vi.fn(), cellAssignments: [] });
+            expect(screen.queryByRole('button', { name: /הקפאה/ })).not.toBeInTheDocument();
+            unmount();
+
+            renderCell({ isFrozen: true });
+            expect(screen.queryByRole('button', { name: /הקפאה/ })).not.toBeInTheDocument();
         });
 
         it('marks a chip above the demand', () => {

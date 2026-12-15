@@ -409,6 +409,37 @@ def test_auto_generate_returns_the_frozen_cards_as_sent(client, db_session, role
     assert db_session.execute(select(Assignment)).scalars().all() == []
 
 
+def test_auto_generate_keeps_a_single_frozen_card_and_schedules_the_rest(client, db_session, role_site):
+    """
+    'both' is kept as the guard, with their own hours, and the cell's second guard slot is still filled.
+    A card that isn't on the board is ignored.
+    """
+    location, supervisor, guard, morning, only_guard, both = role_site
+    db_session.execute(select(ShiftDemand).where(ShiftDemand.position_id == guard.id)).scalar_one().required_employees = 2
+    db_session.commit()
+    frozen_card = {
+        "employee_id": both.id, "shift_id": morning.id, "position_id": guard.id, "date": str(SUNDAY),
+        "start_time": "08:30", "end_time": "14:00",
+    }
+    open_card = {"employee_id": only_guard.id, "shift_id": morning.id, "position_id": guard.id, "date": "2026-10-26"}
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id, {"assignments": [frozen_card, open_card], "cards": [
+        {"employee_id": both.id, "shift_id": morning.id, "date": str(SUNDAY)},
+        {"employee_id": both.id, "shift_id": morning.id, "date": "2026-10-27"},
+    ]})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    drafts = sorted(body["draft_assignments"], key=lambda a: a["employee_id"] != both.id)
+    assert drafts == [
+        {"location_id": location.id, **frozen_card},
+        {"location_id": location.id, **open_card, "date": str(SUNDAY), "start_time": None, "end_time": None},
+    ]
+    assert [(u["position_id"], u["missing"]) for u in body["unfilled_slots"]] == [(supervisor.id, 1)]
+
+
 def test_auto_generate_plans_the_open_cards_again(client, db_session, role_site):
     """Open cards are only a suggestion to replace, and a placement of the engine carries no hours."""
     location, supervisor, guard, morning, only_guard, both = role_site

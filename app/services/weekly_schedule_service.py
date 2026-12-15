@@ -262,7 +262,7 @@ def _validate_board(
 
 def _freeze_input(freeze: schemas.AutoScheduleFreeze, start_date: date) -> Optional[FreezeInput]:
     """The request's freeze as the engine reads it (dates become day indexes), or None when it freezes nothing."""
-    if not (freeze.rows or freeze.dates or freeze.employee_ids):
+    if not (freeze.rows or freeze.dates or freeze.employee_ids or freeze.cards):
         return None
     return FreezeInput(
         board=tuple(
@@ -272,6 +272,7 @@ def _freeze_input(freeze: schemas.AutoScheduleFreeze, start_date: date) -> Optio
         rows=frozenset((r.shift_id, r.position_id) for r in freeze.rows),
         days=frozenset((d - start_date).days for d in freeze.dates),
         employee_ids=frozenset(freeze.employee_ids),
+        single_cards=frozenset((c.employee_id, (c.date - start_date).days, c.shift_id) for c in freeze.cards),
     )
 
 

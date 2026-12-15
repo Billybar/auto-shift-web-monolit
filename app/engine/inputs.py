@@ -35,7 +35,8 @@ class EngineAssignment:
 class FreezeInput:
     """
     The parts of the board a run leaves as they are: whole rows, whole days and whole employees.
-    Nobody enters or leaves a frozen cell, so its empty slots stay empty. The default freezes nothing.
+    Nobody enters or leaves a frozen cell, so its empty slots stay empty. A single frozen card only
+    stays where it is: the rest of its cell is open. The default freezes nothing.
     """
     # The whole current board; only its frozen cards are read
     board: Tuple[EngineAssignment, ...] = ()
@@ -43,9 +44,14 @@ class FreezeInput:
     rows: FrozenSet[Tuple[int, int]] = frozenset()
     days: FrozenSet[int] = frozenset()
     employee_ids: FrozenSet[int] = frozenset()
+    # Cards frozen on their own: (employee_id, day_idx, shift_id). One that isn't on the board is ignored
+    single_cards: FrozenSet[Tuple[int, int, int]] = frozenset()
 
     def is_closed(self, employee_id: int, day_idx: int, shift_id: int, position_id: int) -> bool:
-        """True when the run may not change whether the employee fills this role here."""
+        """
+        True when a frozen row, day or employee keeps the run from changing whether the employee
+        fills this role here. Single frozen cards close nothing; `cards` has them.
+        """
         return day_idx in self.days or employee_id in self.employee_ids or (shift_id, position_id) in self.rows
 
     @cached_property
@@ -54,5 +60,6 @@ class FreezeInput:
         return {
             (a.employee_id, a.day_idx, a.shift_id): a.position_id
             for a in self.board
-            if self.is_closed(a.employee_id, a.day_idx, a.shift_id, a.position_id)
+            if (a.employee_id, a.day_idx, a.shift_id) in self.single_cards
+            or self.is_closed(a.employee_id, a.day_idx, a.shift_id, a.position_id)
         }

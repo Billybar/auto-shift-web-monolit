@@ -78,6 +78,32 @@ test.describe('the schedule (manager)', () => {
         await expect(emptySlotButtons(page)).toHaveCount(0);
     });
 
+    test('a chip frozen from its own lock stays in the next auto-assign, until it is removed', async ({ managerPage: page }) => {
+        await autoAssign(page);
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+
+        // The lock shows when the chip is hovered; a real click must reach it
+        const card = page.locator('td [draggable="true"]').first();
+        const fullName = (await card.getAttribute('title'))!;
+        await card.hover();
+        await card.getByRole('button', { name: `הקפאה: ${fullName} · ` }).click();
+        await expect(card).toHaveAttribute('title', `${fullName}\nמוקפא`);
+        await expect(page.getByText('מוקפא: שיבוץ אחד')).toBeVisible();
+
+        const response = await autoAssign(page);
+        const { cards: [frozen] } = response.request().postDataJSON();
+        const { draft_assignments: draft } = await response.json();
+        expect(draft).toContainEqual(expect.objectContaining(frozen));
+        // Only the chip is frozen: the rest of the week is still filled
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+
+        const frozenCard = page.locator('td [draggable="true"][title*="מוקפא"]');
+        await expect(frozenCard).toHaveCount(1);
+        await frozenCard.hover();
+        await frozenCard.getByRole('button', { name: 'הסר עובד' }).click();
+        await expect(page.getByText('מוקפא: שיבוץ אחד')).toHaveCount(0);
+    });
+
     test('publishes the week to the employees, and takes it back', async ({ managerPage: page }) => {
         await autoAssign(page);
         await expect(emptySlotButtons(page)).toHaveCount(0);

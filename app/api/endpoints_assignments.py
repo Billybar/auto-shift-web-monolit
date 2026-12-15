@@ -195,8 +195,8 @@ def run_auto_shift(
     (nothing is saved). Slots that can't be filled come back in unfilled_slots, and inputs the
     engine had to set aside (employees without roles, impossible MUST_WORK, lowered minimums)
     in warnings.
-    With a body, the frozen parts of the board it carries come back in the draft as sent, and only
-    the rest is scheduled. Returns 422 for a board Smart Sync would reject.
+    With a body, the frozen parts of the board it carries (rows, dates, employees, single cards)
+    come back in the draft as sent, and only the rest is scheduled. Returns 422 for a board Smart Sync would reject.
     """
     ensure_location_access(db, current_user, location_id)
 

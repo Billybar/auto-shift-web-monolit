@@ -62,13 +62,13 @@ export default function SchedulePage() {
     // Who hasn't submitted constraints this week (sidebar marker); empty once the week is published
     const pendingConstraintIds = useConstraintSubmissions(locationId, week.startDate, publication.isPublished, !isEmployee);
     // What the next auto-assign leaves as it is
-    const freeze = useScheduleFreeze(locationId, week.startDate);
+    const freeze = useScheduleFreeze(locationId, week.startDate, board.isLoading || board.loadError ? null : board.assignments);
     const autoAssign = useAutoAssign({
         locationId,
         startDate: week.startDate,
         demandMap: demand.demandMap,
         names,
-        freeze: freeze.toRequest(board.assignments),
+        freeze: freeze.request,
         onDraft: board.replaceAll,
     });
 

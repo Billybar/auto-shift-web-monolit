@@ -593,6 +593,7 @@ export interface AutoScheduleFreeze {
     rows: { shift_id: number; position_id: number }[]; // one role of one shift, for the whole week
     dates: string[]; // "YYYY-MM-DD"
     employee_ids: number[];
+    cards: { employee_id: number; shift_id: number; date: string }[]; // single cards; the rest of their cell stays open
 }
 
 // A role slot auto-assign could not fill

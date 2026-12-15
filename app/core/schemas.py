@@ -459,16 +459,24 @@ class FrozenRow(BaseModel):
     shift_id: int
     position_id: int
 
+class FrozenCard(BaseModel):
+    """One card on the board; its role and hours are read from the board itself."""
+    employee_id: int
+    shift_id: int
+    date: date
+
 class AutoScheduleFreeze(BaseModel):
     """
     The parts of the board auto-assign leaves exactly as they are, empty slots included. A cell is
-    frozen when its row, its date or its employee is; ids and dates that match nothing are ignored.
+    frozen when its row, its date or its employee is. A card frozen on its own stays too, but the
+    other slots of its cell are still filled. Ids, dates and cards that match nothing are ignored.
     """
     # The whole week's board, unsaved edits included
     assignments: List[BoardPlacement]
     rows: List[FrozenRow] = []
     dates: List[date] = []
     employee_ids: List[int] = []
+    cards: List[FrozenCard] = []
 
 class DraftAssignment(BaseModel):
     location_id: int
