@@ -314,6 +314,22 @@ describe('ExportToYalamModal', () => {
             expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
         });
 
+        it('remembers a post that was left out, instead of suggesting its shift again', async () => {
+            // Only the patrol post is linked; the guard post has a suggestion the user turned down
+            const PATROL_LINK = link(PATROL_POST.site_id, PATROL_POST.name, EVENING.id);
+            vi.mocked(getYalamPostLinks).mockResolvedValue([PATROL_LINK]);
+            const { user } = renderModal();
+            await screen.findByText('יתווספו: 1');
+
+            await user.click(screen.getByRole('button', { name: 'עריכת שיוך עמדות' }));
+            await screen.findByText('מאבטח 1 בוקר');
+
+            expect(shiftSelects(GUARD_POST.name)[0]).toHaveValue('');
+            // Saving again without touching it doesn't link it either
+            await user.click(screen.getByRole('button', { name: 'שמירה והמשך' }));
+            await waitFor(() => expect(saveYalamPostLinks).toHaveBeenCalledWith(LOCATION, [PATROL_LINK]));
+        });
+
         it('goes back from the links to the preview without saving', async () => {
             const { user } = renderModal();
             await screen.findByText('יתווספו: 1');

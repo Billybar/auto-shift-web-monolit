@@ -13,7 +13,7 @@ export const yalamLinksKey = (locationId: number) => ['yalamExport', 'links', lo
 const yalamPostsKey = (locationId: number, startOfWeek: string) => ['yalamExport', 'posts', locationId, startOfWeek] as const;
 const yalamPreviewKey = (locationId: number, startOfWeek: string) => ['yalamExport', 'preview', locationId, startOfWeek] as const;
 
-// Every call signs in to Yalam, which counts against the per-user sign-in limit: no automatic retry
+// Every call reads Yalam and may sign in to it, which counts against the per-user limit: no automatic retry
 // and no refetch on focus. A preview must show Yalam's state now, so it is never kept after the dialog.
 const YALAM_CALL = { retry: false, refetchOnWindowFocus: false } as const;
 const POSTS_FRESH_MS = 10 * 60_000;
@@ -29,12 +29,16 @@ export type ExportStep = 'links' | 'preview';
 const NO_LINKS: YalamPostLink[] = [];
 const NO_POSTS: YalamPost[] = [];
 
-/** The post's saved links, else one entry with the suggested shift (or none). */
+/**
+ * The post's saved links, else one entry: the suggested shift while the location has no links at all.
+ * Once it has some, a post without one was left out ("לא לייצא", which saves no row), so a suggestion
+ * would undo that choice, and the next save would link the post again.
+ */
 const savedEntriesOf = (post: YalamPost, links: YalamPostLink[]): LinkEntry[] => {
     const saved = links.filter(link => link.yalam_site_id === post.site_id);
     return saved.length > 0
         ? saved.map(link => ({ shiftId: link.shift_id, positionId: link.position_id ?? '' }))
-        : [{ shiftId: post.suggested_shift_id ?? '', positionId: '' }];
+        : [{ shiftId: links.length === 0 ? post.suggested_shift_id ?? '' : '', positionId: '' }];
 };
 
 /** An apply that needs no explanation: nothing failed, nothing was saved with a warning or found absent. */
@@ -123,7 +127,7 @@ export function useYalamExport(locationId: number, startOfWeek: string) {
     const applyMutation = useMutation({
         mutationFn: () => applyYalamExport(locationId, startOfWeek),
         // The preview it ran from is out of date now. It isn't dropped here: the query is still mounted, so
-        // that would read Yalam again (one more sign-in) behind the result. backToPreview reads it again.
+        // that would read Yalam again behind the result. backToPreview reads it again.
         onSuccess: (result) => {
             if (isCleanExport(result)) {
                 notify.success(

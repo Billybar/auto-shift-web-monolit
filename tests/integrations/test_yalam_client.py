@@ -170,6 +170,54 @@ def test_fetch_week_reads_every_cell_with_the_recorded_query():
     assert all(c.unique_id == 0 and c.employee_name == "" for c in cells if c is not staffed)
 
 
+def _clear_hours(cell: dict) -> None:
+    cell.update(Start="", End="", StandardStart="", StandardEnd="")
+
+
+def test_a_free_cell_without_hours_is_a_day_the_post_does_not_work():
+    yalam = FakeYalam()
+    days = week_days(date(2026, 12, 20), 2)
+    yalam.week_items = [post_row(9109, "תגבור", 0, days, "06:45", "15:00")]
+    _clear_hours(yalam.week_items[0]["Work"]["21-12-2026"])
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        cells = client.fetch_week(UNIT, date(2026, 12, 20))
+
+    assert [(c.site_id, c.day) for c in cells] == [(9109, days[0])]
+
+
+def test_a_staffed_row_without_hours_is_not_a_shift():
+    # Yalam's חופשה (vacation) row: employees in it, and no hours at all
+    yalam = FakeYalam()
+    day = date(2026, 12, 20)
+    yalam.week_items = [post_row(9109, "חופשה", 0, [day], "06:45", "15:00"),
+                        post_row(122222, "מאבטח 1 בוקר", 0, [day], "06:45", "15:00")]
+    yalam.staff(9109, 0, day, 1088801, "06:45", "15:00")
+    _clear_hours(yalam.week_items[0]["Work"]["20-12-2026"])
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        cells = client.fetch_week(UNIT, day)
+
+    assert [c.site_id for c in cells] == [122222]
+
+
+def test_a_cell_with_only_some_of_its_hours_fails_to_fetch_and_logs_where(caplog):
+    yalam = FakeYalam()
+    day = date(2026, 12, 20)
+    yalam.week_items = [post_row(9109, "תגבור", 0, [day], "06:45", "15:00")]
+    yalam.staff(9109, 0, day, 1088801, "06:45", "15:00")
+    yalam.week_items[0]["Work"]["20-12-2026"]["End"] = ""
+
+    with yalam.client() as client:
+        client.login(USERNAME, PASSWORD)
+        assert _error_code(lambda: client.fetch_week(UNIT, day)) == ErrorCode.EXTERNAL_FETCH_FAILED
+
+    assert "post 9109, slot 0, day 20-12-2026, staffed" in caplog.text
+    assert "emp 1088801" not in caplog.text
+
+
 def test_save_shift_sends_the_recorded_payload_and_returns_the_uid():
     yalam = FakeYalam()
     day = date(2026, 12, 13)

@@ -1,6 +1,7 @@
 """The schedule export to Yalam: the plan (pure), and a week exported to a fake Yalam."""
 import datetime
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -11,7 +12,7 @@ from app.integrations.yalam_client import YalamWeekCell
 from app.services import constraints_sync_service, schedule_export_service
 from app.services.schedule_export_service import OurShift, PostLink, plan_export
 from tests.factories import default_position, make_employee, make_location, make_position, make_shift
-from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, post_row, week_days
+from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, post_row, reset_yalam_sessions, week_days
 
 SUNDAY = datetime.date(2026, 12, 13)
 MONDAY = SUNDAY + datetime.timedelta(days=1)
@@ -126,9 +127,9 @@ def test_suggest_shift_needs_exactly_one_shift_with_the_hours():
 def yalam(monkeypatch):
     fake = FakeYalam()
     monkeypatch.setattr(constraints_sync_service, "YalamClient", fake.client)
-    constraints_sync_service._sign_ins_by_user.clear()
+    reset_yalam_sessions()
     yield fake
-    constraints_sync_service._sign_ins_by_user.clear()
+    reset_yalam_sessions()
 
 
 @pytest.fixture
@@ -212,6 +213,53 @@ def test_apply_saves_the_week_and_a_second_apply_sends_nothing(db_session, yalam
 
     assert len(again.unchanged) == 3 and not again.added and not again.updated
     assert len(yalam.bodies_to("/UpdateShift")) == 3
+
+
+def test_posts_preview_and_apply_share_one_sign_in(db_session, yalam, setup):
+    _assign(db_session, setup, setup["employees"][0], SUNDAY)
+
+    schedule_export_service.list_posts(db_session, setup["user"], setup["location"], SUNDAY)
+    _export(db_session, setup, apply=False)
+    # Someone takes a slot in Yalam after the preview: the apply still reads the week again
+    yalam.staff(MORNING_POST, 0, SUNDAY, 502, "06:45", "15:00")
+    result = _export(db_session, setup, apply=True)
+
+    assert len(yalam.requests_to("/login")) == 1
+    assert len(result.added) == 1 and [i.yalam_site_id for i in result.yalam_only] == [MORNING_POST]
+
+
+def test_a_session_that_ends_during_an_apply_is_renewed_and_nothing_is_doubled(db_session, yalam, setup):
+    first, second = setup["employees"]
+    _assign(db_session, setup, first, SUNDAY)
+    _assign(db_session, setup, second, SUNDAY)
+    _export(db_session, setup, apply=False)
+
+    def end_at_the_first_save():
+        if len(yalam.requests_to("/UpdateShift")) == 1 and len(yalam.requests_to("/login")) == 1:
+            yalam.end_sessions()
+
+    yalam.on_request = end_at_the_first_save
+    result = _export(db_session, setup, apply=True)
+
+    assert len(result.added) == 2 and not result.failed
+    assert len(yalam.requests_to("/login")) == 2
+    assert [(slot, uniq) for _, slot, _, uniq, _, _ in yalam.staffed()] == [(0, 501), (1, 502)]
+
+
+def test_a_save_that_times_out_on_a_reused_session_is_not_sent_again(db_session, yalam, setup):
+    _assign(db_session, setup, setup["employees"][0], SUNDAY)
+    _export(db_session, setup, apply=False)
+
+    def time_out_on_a_save():
+        if yalam.requests[-1].url.path.endswith("/UpdateShift"):
+            raise httpx.ReadTimeout("slow")
+
+    yalam.on_request = time_out_on_a_save
+    result = _export(db_session, setup, apply=True)
+
+    assert len(result.failed) == 1 and not result.added
+    assert len(yalam.requests_to("/UpdateShift")) == 1
+    assert len(yalam.requests_to("/login")) == 1
 
 
 def test_changed_hours_are_one_update(db_session, yalam, setup):

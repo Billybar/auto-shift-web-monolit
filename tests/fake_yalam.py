@@ -7,7 +7,7 @@ runs at the start of each one.
 The work arrangement (recorded 2026-12-09): `week_items` is the week's Items, built with `post_row`;
 `UpdateShift` writes into them the way Yalam does (an add takes the post's first free slot that day),
 `exception_warnings` sets CheckExceptions' answer per (EmpUniqID, "YYYY-MM-DD"), and `fail_update_for`
-makes UpdateShift answer 500 for an EmpUniqID.
+makes UpdateShift answer 500 for an EmpUniqID. `end_sessions` makes Yalam forget every signed-in session.
 """
 import json
 from datetime import date, timedelta
@@ -16,10 +16,16 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import httpx
 
 from app.integrations import yalam_client
+from app.services import constraints_sync_service
 
 USERNAME = "scheduler1"  # ggignore: fake login for tests
 PASSWORD = "correct-horse"  # ggignore: fake login for tests
-_COOKIE = ".~.=session-1"
+
+
+def reset_yalam_sessions() -> None:
+    """Forgets the service's sign-in counts and saved sessions: user ids restart in every test."""
+    constraints_sync_service._sign_ins_by_user.clear()
+    constraints_sync_service._sessions_by_user.clear()
 
 
 def post_row(site_id: int, name: str, slot: int, days: List[date], start: str, end: str) -> dict:
@@ -61,12 +67,17 @@ class FakeYalam:
         self.fail_update_for: Set[int] = set()
         self.names: Dict[int, str] = {}
         self._next_uid = 26340000
+        self._sign_ins = 0
+        self._sessions: Set[str] = set()
         self.requests: List[httpx.Request] = []
         self.on_request: Optional[Callable[[], None]] = None
         self.transport = httpx.MockTransport(self._handle)
 
     def client(self) -> yalam_client.YalamClient:
         return yalam_client.YalamClient(transport=self.transport)
+
+    def end_sessions(self) -> None:
+        self._sessions.clear()
 
     def requests_to(self, path: str) -> List[httpx.Request]:
         return [r for r in self.requests if r.url.path.endswith(path)]
@@ -132,9 +143,12 @@ class FakeYalam:
                 return httpx.Response(200, json={"user": None, "message": "שם משתמש או סיסמה שגויים"})
             if self.two_factor:
                 return httpx.Response(200, json={"success": False, "user": None, "pending2FA": True})
-            return httpx.Response(200, json={"success": True, "user": {"id": 1}}, headers={"Set-Cookie": f"{_COOKIE}; Path=/; HttpOnly"})
+            self._sign_ins += 1
+            cookie = f".~.=session-{self._sign_ins}"
+            self._sessions.add(cookie)
+            return httpx.Response(200, json={"success": True, "user": {"id": 1}}, headers={"Set-Cookie": f"{cookie}; Path=/; HttpOnly"})
 
-        if request.headers.get("cookie") != _COOKIE:
+        if request.headers.get("cookie") not in self._sessions:
             return httpx.Response(401, json={"message": "Unauthorized"})
 
         if path == "/UpdateShift" and request.method == "POST":

@@ -12,7 +12,7 @@ from app.core.models import ExternalAccount, Location, User, WeeklyConstraint, W
 from app.services import constraints_sync_service
 from main import app
 from tests.factories import login_as, make_employee, make_location, make_shift
-from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam
+from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, reset_yalam_sessions
 
 WEEK = datetime.date(2026, 11, 29)  # A Sunday
 UNIT = {"customer_id": 1021, "branch_id": 1276, "comp_id": 18496}
@@ -28,11 +28,10 @@ def yalam(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _clear_overrides():
-    # User ids restart in every test, so the sign-in counts must too
-    constraints_sync_service._sign_ins_by_user.clear()
+    reset_yalam_sessions()
     yield
     app.dependency_overrides.clear()
-    constraints_sync_service._sign_ins_by_user.clear()
+    reset_yalam_sessions()
 
 
 def _scheduler(db, locations=(), email="sched@test.com") -> User:
@@ -354,6 +353,7 @@ def test_sync_when_yalam_is_down_reports_a_fetch_failure(client, db_session, yal
 
 def test_yalam_sign_ins_are_limited_per_user(client, db_session, yalam, monkeypatch):
     """Saves (even refused ones), units listings and syncs share one quota; past it Yalam isn't contacted."""
+    monkeypatch.setattr(constraints_sync_service, "YALAM_SESSION_REUSE_SECONDS", 0)  # Every call signs in
     monkeypatch.setattr(constraints_sync_service, "YALAM_SIGN_INS_PER_WINDOW", 3)
     location = _with_unit(make_location(db_session))
     make_shift(db_session, location)
@@ -391,6 +391,122 @@ def test_the_sign_in_quota_frees_up_after_the_window(db_session, yalam, monkeypa
     # The window passes: the recorded sign-in is now older than it
     constraints_sync_service._sign_ins_by_user[user.id][0] -= constraints_sync_service.YALAM_SIGN_IN_WINDOW_SECONDS + 1
     constraints_sync_service.save_account(db_session, user, ConstraintSource.YALAM, USERNAME, PASSWORD)
+
+
+# --- Session reuse ---
+
+def test_calls_in_a_row_share_one_yalam_sign_in(client, db_session, yalam):
+    user = _scheduler(db_session)
+    db_session.commit()
+    login_as(app, user)
+
+    client.put("/api/external-accounts/yalam", json={"username": USERNAME, "password": PASSWORD})
+    listings = [client.get("/api/external-accounts/yalam/units") for _ in range(3)]
+
+    assert [r.status_code for r in listings] == [200] * 3
+    assert len(yalam.requests_to("/login")) == 1
+
+
+def test_an_old_session_is_not_reused(client, db_session, yalam, monkeypatch):
+    user = _scheduler(db_session)
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+
+    client.get("/api/external-accounts/yalam/units")
+    monkeypatch.setattr(constraints_sync_service, "YALAM_SESSION_REUSE_SECONDS", 0)
+    client.get("/api/external-accounts/yalam/units")
+
+    assert len(yalam.requests_to("/login")) == 2
+
+
+def test_a_session_yalam_ended_is_renewed_once(client, db_session, yalam):
+    user = _scheduler(db_session)
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+    client.get("/api/external-accounts/yalam/units")
+    seen = []
+    yalam.on_request = lambda: seen.append(db_session.in_transaction())
+
+    yalam.end_sessions()
+    renewed = client.get("/api/external-accounts/yalam/units")
+    again = client.get("/api/external-accounts/yalam/units")
+
+    assert (renewed.status_code, again.status_code) == (200, 200)
+    assert len(yalam.requests_to("/login")) == 2
+    assert not any(seen)  # The renewal doesn't open a DB transaction either
+
+
+def test_renewing_a_session_counts_against_the_quota(client, db_session, yalam, monkeypatch):
+    monkeypatch.setattr(constraints_sync_service, "YALAM_SIGN_INS_PER_WINDOW", 1)
+    user = _scheduler(db_session)
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+    client.get("/api/external-accounts/yalam/units")
+
+    yalam.end_sessions()
+    response = client.get("/api/external-accounts/yalam/units")
+
+    assert (response.status_code, response.json()["code"]) == (429, "external_rate_limited")
+    assert len(yalam.requests_to("/login")) == 1
+
+
+def test_users_never_share_a_session(client, db_session, yalam):
+    user, other = _scheduler(db_session), _scheduler(db_session, email="other@test.com")
+    _account(db_session, user)
+    _account(db_session, other, password="wrong")
+    db_session.commit()
+
+    login_as(app, user)
+    assert client.get("/api/external-accounts/yalam/units").status_code == 200
+    # Same Yalam username, but this user's password is wrong: the first user's session must not let them in
+    login_as(app, other)
+    assert client.get("/api/external-accounts/yalam/units").json()["code"] == "external_login_failed"
+
+
+def test_saving_a_login_always_checks_the_password(client, db_session, yalam):
+    user = _scheduler(db_session)
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+    client.get("/api/external-accounts/yalam/units")
+
+    refused = client.put("/api/external-accounts/yalam", json={"username": USERNAME, "password": "wrong"})
+
+    assert refused.json()["code"] == "external_login_failed"
+    # The saved login is still the good one, and so is its session
+    assert client.get("/api/external-accounts/yalam/units").status_code == 200
+    assert len(yalam.requests_to("/login")) == 2
+
+
+def test_disconnecting_forgets_the_session(client, db_session, yalam):
+    user = _scheduler(db_session)
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+    client.get("/api/external-accounts/yalam/units")
+    assert constraints_sync_service._sessions_by_user
+
+    client.delete("/api/external-accounts/yalam")
+
+    assert not constraints_sync_service._sessions_by_user
+
+
+def test_a_failed_call_forgets_the_session(client, db_session, yalam):
+    user = _scheduler(db_session)
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+    client.get("/api/external-accounts/yalam/units")
+    customers, yalam.customers = yalam.customers, {"error": "maintenance"}
+
+    assert client.get("/api/external-accounts/yalam/units").status_code == 502
+    yalam.customers = customers
+
+    assert client.get("/api/external-accounts/yalam/units").status_code == 200
+    assert len(yalam.requests_to("/login")) == 2
 
 
 # --- The public demo has no constraints import ---

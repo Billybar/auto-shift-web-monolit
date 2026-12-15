@@ -10,7 +10,7 @@ from app.core.models import Assignment, ExternalAccount, Location, User
 from app.services import constraints_sync_service
 from main import app
 from tests.factories import default_position, login_as, make_employee, make_location, make_position, make_shift
-from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, post_row, week_days
+from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, post_row, reset_yalam_sessions, week_days
 
 SUNDAY = datetime.date(2026, 12, 13)
 POST = 122222
@@ -27,10 +27,10 @@ def yalam(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _clear_overrides():
-    constraints_sync_service._sign_ins_by_user.clear()
+    reset_yalam_sessions()
     yield
     app.dependency_overrides.clear()
-    constraints_sync_service._sign_ins_by_user.clear()
+    reset_yalam_sessions()
 
 
 def _scheduler(db, locations=()) -> User:

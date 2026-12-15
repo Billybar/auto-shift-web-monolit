@@ -12,10 +12,11 @@ Israeli forward proxy (HTTPS through CONNECT, so the proxy never sees the traffi
 proxy's password and is never logged.
 """
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 import httpx
 
@@ -114,7 +115,7 @@ def _week_range(start_of_week: date) -> dict:
 
 
 class YalamClient:
-    """One Yalam session. Use it as a context manager, and call login() first."""
+    """One Yalam session. Use it as a context manager, and call login() or resume_session() first."""
 
     def __init__(self, transport: Optional[httpx.BaseTransport] = None, base_url: str = BASE_URL) -> None:
         # A proxy would route around the given transport (the tests' fake Yalam), so it applies only without one.
@@ -128,6 +129,9 @@ class YalamClient:
             timeout=TIMEOUT_SECONDS,
             headers={"Accept": "application/json", "User-Agent": "AutoShift"},
         )
+        # Signs in again when a resumed session turns out to be over; used at most once
+        self._renew: Optional[Callable[[], None]] = None
+        self._renew_lock = threading.Lock()
 
     def __enter__(self) -> "YalamClient":
         return self
@@ -137,6 +141,7 @@ class YalamClient:
 
     def login(self, username: str, password: str) -> None:
         """Signs in. Raises EXTERNAL_LOGIN_FAILED for a wrong login, EXTERNAL_TWO_FACTOR when it needs a code."""
+        self._http.cookies.clear()  # An ended session's cookie must not travel next to the new one
         try:
             response = self._http.post("/login", json={"username": username, "password": password})
         except httpx.HTTPError as e:
@@ -158,6 +163,18 @@ class YalamClient:
             )
         if body.get("success") is not True:
             raise AppError(ErrorCode.EXTERNAL_LOGIN_FAILED, "Yalam rejected the username or password")
+
+    def session_cookies(self) -> httpx.Cookies:
+        """A copy of the session's cookies, for resume_session. They are as secret as the password: never log them."""
+        return httpx.Cookies(self._http.cookies)
+
+    def resume_session(self, cookies: httpx.Cookies, renew: Callable[[], None]) -> None:
+        """
+        Goes on with an earlier client's session instead of signing in. If Yalam has ended it, `renew` is
+        called once (it should call login()) and the refused request is sent again.
+        """
+        self._http.cookies = cookies
+        self._renew = renew
 
     def list_units(self) -> List[YalamUnitOption]:
         """Every unit (customer, branch, company) the login can see, as Yalam's constraints page lists them."""
@@ -211,7 +228,10 @@ class YalamClient:
         }, "absences")
 
     def fetch_week(self, unit: YalamUnit, start_of_week: date) -> List[YalamWeekCell]:
-        """The unit's work arrangement for the week: every post's cells, staffed or free."""
+        """
+        The unit's work arrangement for the week: every post's cells, staffed or free. Cells without any
+        hours are left out: days a post doesn't work, and rows that aren't shifts, like חופשה (vacation).
+        """
         body = self._get_json("", {
             **_week_range(start_of_week),
             "siteIdsArray": _ALL,
@@ -224,6 +244,8 @@ class YalamClient:
         }, "work arrangement")
 
         cells = []
+        # Where the reading got to, for the log: ids, day and hours only, never an employee's details
+        where = "the list of posts"
         try:
             for item in body["Items"]:
                 site = item["Site"]
@@ -231,7 +253,12 @@ class YalamClient:
                 site_name = str(site.get("Name") or "").strip()
                 slot = int(site.get("Index") or 0)
                 for key, cell in item["Work"].items():
+                    hours = {name: cell.get(name) for name in ("Start", "End", "StandardStart", "StandardEnd")}
                     employee = cell.get("Employee")
+                    where = (f"post {site_id}, slot {slot}, day {key}, "
+                             f"{'staffed' if employee else 'free'}, hours {hours}")
+                    if not any(hours.values()):
+                        continue  # Not a shift, even with an employee in it (see the docstring)
                     cells.append(YalamWeekCell(
                         site_id=site_id,
                         site_name=site_name,
@@ -246,7 +273,7 @@ class YalamClient:
                         unique_id=int(cell.get("UniqueId") or 0),
                     ))
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"Yalam's work arrangement has an unexpected shape: {type(e).__name__}")
+            logger.warning(f"Yalam's work arrangement has an unexpected shape: {type(e).__name__} at {where}")
             raise _fetch_failed("work arrangement") from e
         return cells
 
@@ -313,23 +340,43 @@ class YalamClient:
             raise _fetch_failed(what)
         return body
 
+    def _renew_session(self) -> bool:
+        """Signs in again in place of a resumed session, once. False when there is nothing to renew."""
+        with self._renew_lock:
+            renew, self._renew = self._renew, None
+            if renew is None:
+                return False
+            logger.info("The resumed Yalam session is over; signing in again")
+            renew()
+            return True
+
     def _get_json(self, path: str, params: dict, what: str) -> Any:
+        status_code, body = self._try_get(path, params, what)
+        # Reading twice is harmless, so any odd answer on a resumed session is worth a new sign-in
+        if body is None and self._renew_session():
+            status_code, body = self._try_get(path, params, what)
+        if body is None:
+            logger.warning(f"Yalam answered the {what} request with {status_code} and an unexpected body")
+            raise _fetch_failed(what)
+        return body
+
+    def _try_get(self, path: str, params: dict, what: str) -> Tuple[int, Any]:
+        """The answer's status and JSON body; no body when it isn't a 200 with JSON."""
         try:
             response = self._http.get(_WORK_ARRANGEMENT + path, params=params)
         except httpx.HTTPError as e:
             logger.warning(f"Yalam request for the {what} failed: {type(e).__name__}")
             raise _fetch_failed(what) from e
-
-        body = self._json_or_none(response) if response.status_code == 200 else None
-        if body is None:
-            logger.warning(f"Yalam answered the {what} request with {response.status_code} and an unexpected body")
-            raise _fetch_failed(what)
-        return body
+        return response.status_code, self._json_or_none(response) if response.status_code == 200 else None
 
     def _post(self, path: str, payload: dict, what: str) -> Any:
         # The writes sit right under BASE_URL, not under the work-arrangement path
         try:
             response = self._http.post(path, json=payload)
+            # Only a 401 is sent again: Yalam refused it unread. After a timeout or any other answer the
+            # shift may have been saved, and a second add would double it.
+            if response.status_code == httpx.codes.UNAUTHORIZED and self._renew_session():
+                response = self._http.post(path, json=payload)
         except httpx.HTTPError as e:
             logger.warning(f"Yalam request to save the {what} failed: {type(e).__name__}")
             raise _push_failed(what) from e

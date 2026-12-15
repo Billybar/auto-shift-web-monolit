@@ -7,15 +7,20 @@ location imports, then syncs a week. A sync signs in, reads the unit's constrain
 writes them like a file import (constraints_import_service.import_parsed_constraints).
 Services flush; the endpoint commits. One exception: before calling Yalam, which can take a minute,
 the read transaction is ended, so the request doesn't hold a pooled DB connection while it waits.
+
+A signed-in Yalam session is kept for a few minutes and reused by the user's next calls (yalam_session):
+an export alone is up to three requests, and each used to sign in again.
 """
 import logging
 import threading
 import time
 from collections import defaultdict, deque
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Deque, Dict, Iterator, List, Optional
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,8 +34,8 @@ from app.services import constraints_import_service, default_constraints_service
 
 logger = logging.getLogger(__name__)
 
-# Every save, units listing and sync is a real Yalam sign-in. A cap per user keeps the server from being
-# used to guess passwords or to lock out a Yalam account (and keeps Yalam from blocking our IP).
+# A cap per user on real Yalam sign-ins (a reused session isn't one) keeps the server from being used to
+# guess passwords or to lock out a Yalam account (and keeps Yalam from blocking our IP).
 YALAM_SIGN_INS_PER_WINDOW = 10
 YALAM_SIGN_IN_WINDOW_SECONDS = 15 * 60
 
@@ -38,16 +43,41 @@ YALAM_SIGN_IN_WINDOW_SECONDS = 15 * 60
 _sign_ins_by_user: Dict[int, Deque[float]] = defaultdict(deque)
 _sign_ins_lock = threading.Lock()
 
+# How long after its sign-in a Yalam session is reused. Yalam's own limit isn't known; if it ends one
+# earlier, the client signs in again.
+YALAM_SESSION_REUSE_SECONDS = 10 * 60
 
-def _take_sign_in_quota(user: User) -> None:
+
+@dataclass(frozen=True)
+class _SavedSession:
+    username: str
+    cookies: httpx.Cookies = field(repr=False)  # As secret as the password
+    signed_in_at: float
+
+
+# The last Yalam session per user id. In memory only, never in the DB
+_sessions_by_user: Dict[int, _SavedSession] = {}
+
+
+def _reusable_session(user_id: int, username: str) -> Optional[_SavedSession]:
+    """The user's recent session of this Yalam login, if any."""
+    saved = _sessions_by_user.get(user_id)
+    if saved is None or saved.username != username:
+        return None
+    if time.monotonic() - saved.signed_in_at >= YALAM_SESSION_REUSE_SECONDS:
+        return None
+    return saved
+
+
+def _take_sign_in_quota(user_id: int) -> None:
     """Records a Yalam sign-in by the user; refuses with 429 when they used up the window's quota."""
     now = time.monotonic()
     with _sign_ins_lock:
-        recent = _sign_ins_by_user[user.id]
+        recent = _sign_ins_by_user[user_id]
         while recent and now - recent[0] > YALAM_SIGN_IN_WINDOW_SECONDS:
             recent.popleft()
         if len(recent) >= YALAM_SIGN_INS_PER_WINDOW:
-            logger.warning(f"User {user.id} reached the Yalam sign-in limit")
+            logger.warning(f"User {user_id} reached the Yalam sign-in limit")
             raise AppError(
                 ErrorCode.EXTERNAL_RATE_LIMITED,
                 "Too many Yalam sign-ins; try again in a few minutes",
@@ -66,16 +96,39 @@ def _end_read_transaction(db: Session) -> None:
 
 
 @contextmanager
-def yalam_session(db: Session, user: User, username: str, password: str) -> Iterator[YalamClient]:
+def yalam_session(
+        db: Session, user: User, username: str, password: str, fresh: bool = False,
+) -> Iterator[YalamClient]:
     """
-    A Yalam client signed in with the login. Counts against the user's sign-in quota, failed or not.
-    Ends the DB read transaction first (see _end_read_transaction).
+    A Yalam client signed in with the login. It goes on with the user's recent session of that login when
+    there is one; otherwise (or with fresh, which checks the password) it signs in, which counts against
+    the user's sign-in quota, failed or not. Ends the DB read transaction first (see _end_read_transaction).
     """
-    _take_sign_in_quota(user)
+    user_id = user.id  # Read before the transaction ends: reading it later would open a new one
+    saved = None if fresh else _reusable_session(user_id, username)
+    signed_in_at = saved.signed_in_at if saved else 0.0
+
     _end_read_transaction(db)
     with YalamClient() as yalam:
-        yalam.login(username, password)
-        yield yalam
+        def sign_in() -> None:
+            nonlocal signed_in_at
+            _take_sign_in_quota(user_id)
+            yalam.login(username, password)
+            signed_in_at = time.monotonic()
+
+        try:
+            if saved is None:
+                sign_in()
+            else:
+                yalam.resume_session(saved.cookies, renew=sign_in)
+            yield yalam
+        except Exception:
+            # Whatever went wrong, the next try starts from a new sign-in. A refused new login (fresh) says
+            # nothing about the saved one's session, so that stays.
+            if not fresh:
+                _sessions_by_user.pop(user_id, None)
+            raise
+        _sessions_by_user[user_id] = _SavedSession(username, yalam.session_cookies(), signed_in_at)
 
 
 def _require_supported(source: ConstraintSource) -> None:
@@ -107,8 +160,8 @@ def save_account(db: Session, user: User, source: ConstraintSource, username: st
     """
     _require_supported(source)
     username = username.strip()
-    with yalam_session(db, user, username, password):
-        pass  # Signing in is the check
+    with yalam_session(db, user, username, password, fresh=True):
+        pass  # Signing in is the check, so never a reused session
 
     account = get_account(db, user, source)
     if account is None:
@@ -122,7 +175,9 @@ def save_account(db: Session, user: User, source: ConstraintSource, username: st
 
 
 def delete_account(db: Session, user: User, source: ConstraintSource) -> None:
-    """Forgets the user's login to the system (nothing happens when there is none). Flushes."""
+    """Forgets the user's login to the system and its session (nothing happens when there is none). Flushes."""
+    if source == ConstraintSource.YALAM:
+        _sessions_by_user.pop(user.id, None)
     account = get_account(db, user, source)
     if account is not None:
         db.delete(account)

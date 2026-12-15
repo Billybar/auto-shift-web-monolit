@@ -4,7 +4,7 @@
 import { apiClient } from './client';
 import type { YalamExportResult, YalamPost, YalamPostLink } from '@/types';
 
-// Each call signs in to Yalam first; apply also saves one shift at a time
+// Each call may sign in to Yalam first; apply also saves one shift at a time
 const READ_TIMEOUT_MS = 60_000;
 const APPLY_TIMEOUT_MS = 180_000;
 
