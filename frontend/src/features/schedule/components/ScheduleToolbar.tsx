@@ -1,5 +1,5 @@
 // src/features/schedule/components/ScheduleToolbar.tsx
-import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload } from 'lucide-react';
+import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload, Lock } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import IconButton from '@/components/ui/IconButton';
@@ -18,6 +18,13 @@ interface ScheduleActions {
     onPublish: () => void;
     onUnpublish: () => void;
     isUpdatingPublication: boolean;
+    // What the next auto-assign leaves as it is; missing when nothing is frozen
+    freeze?: {
+        summary: string;
+        // The frozen parts by name, as the tooltip: an employee may be hidden by the sidebar's filter
+        details: string[];
+        onClear: () => void;
+    };
     // The export to Yalam; missing where it isn't offered (the demo)
     yalamExport?: {
         onExport: () => void;
@@ -56,6 +63,16 @@ export default function ScheduleToolbar({ weekStart, onPrevWeek, onNextWeek, act
                 {actions && (
                     <div className={`mr-4 px-3 py-1 rounded-full text-sm font-semibold border ${actions.isPublished ? 'bg-green-100 text-green-700 border-green-200' : 'bg-amber-100 text-amber-700 border-amber-200'}`}>
                         {actions.isPublished ? 'פורסם' : 'טיוטה'}
+                    </div>
+                )}
+
+                {actions?.freeze && (
+                    <div className="mr-2 flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-sm text-blue-700">
+                        <span className="flex items-center gap-1" title={['השיבוץ האוטומטי לא ישנה את:', ...actions.freeze.details].join('\n')}>
+                            <Lock size={14} aria-hidden="true" />
+                            מוקפא: {actions.freeze.summary}
+                        </span>
+                        <Button variant="link" onClick={actions.freeze.onClear} className="underline">ביטול הקפאה</Button>
                     </div>
                 )}
             </div>

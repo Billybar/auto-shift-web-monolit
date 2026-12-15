@@ -448,14 +448,37 @@ class AssignmentSyncResponse(BaseModel):
     unchanged: int
 
 # =======================
-# Auto-assign (engine) result
+# Auto-assign (engine) request and result
 # =======================
+class BoardPlacement(AssignmentCreate):
+    """A card on the board as the web client shows it, always with its role."""
+    position_id: int
+
+class FrozenRow(BaseModel):
+    """A board row: one role of one shift, for the whole week."""
+    shift_id: int
+    position_id: int
+
+class AutoScheduleFreeze(BaseModel):
+    """
+    The parts of the board auto-assign leaves exactly as they are, empty slots included. A cell is
+    frozen when its row, its date or its employee is; ids and dates that match nothing are ignored.
+    """
+    # The whole week's board, unsaved edits included
+    assignments: List[BoardPlacement]
+    rows: List[FrozenRow] = []
+    dates: List[date] = []
+    employee_ids: List[int] = []
+
 class DraftAssignment(BaseModel):
     location_id: int
     employee_id: int
     shift_id: int
     position_id: int
     date: date
+    # Only on frozen cards: the row's own hours, as sent
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
 
 class UnfilledSlot(BaseModel):
     shift_id: int
@@ -475,15 +498,25 @@ class MustWorkIgnoredWarning(BaseModel):
     shift_id: int
     date: date
 
+class MustWorkFrozenWarning(BaseModel):
+    """MUST_WORK that couldn't be kept around the frozen parts (shift_id: one of the board row's shifts)."""
+    code: Literal["must_work_frozen"] = "must_work_frozen"
+    employee_id: int
+    shift_id: int
+    date: date
+
 class MinShiftsLoweredWarning(BaseModel):
-    """The weekly minimum was more than the days the employee can work, so it was lowered."""
+    """
+    The weekly minimum was more than the days the employee can work (or, with a freeze, than the
+    shifts they could get around the frozen parts), so it was lowered.
+    """
     code: Literal["min_shifts_lowered"] = "min_shifts_lowered"
     employee_id: int
     requested: int
     applied: int
 
 AutoScheduleWarning = Annotated[
-    Union[EmployeeSkippedWarning, MustWorkIgnoredWarning, MinShiftsLoweredWarning],
+    Union[EmployeeSkippedWarning, MustWorkIgnoredWarning, MustWorkFrozenWarning, MinShiftsLoweredWarning],
     Field(discriminator="code"),
 ]
 

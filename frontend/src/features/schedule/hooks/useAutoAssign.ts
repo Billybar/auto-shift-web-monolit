@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { generateAutoSchedule } from '@/api/assignments';
 import { logError, toAppError } from '@/api/errors';
 import { notify } from '@/lib/notify';
-import type { Assignment, AutoScheduleResult, ShiftDayDemand } from '@/types';
+import type { Assignment, AutoScheduleFreeze, AutoScheduleResult, ShiftDayDemand } from '@/types';
 import { formatDayLabel } from './scheduleLabels';
 import type { NameLookups } from './scheduleLabels';
 import { boardKeyOf } from './scheduleWeek';
@@ -25,8 +25,8 @@ export interface EngineIssue {
     items?: string[];
 }
 
-/** One line per gap the engine left, and per input it set aside, by role and day. */
-export const describeEngineResult = (response: AutoScheduleResult, names: NameLookups): string[] => {
+/** One line per gap the engine left, and per input it set aside, by role and day. `hasFreeze`: parts of the board were frozen. */
+export const describeEngineResult = (response: AutoScheduleResult, names: NameLookups, hasFreeze = false): string[] => {
     const { shiftName, positionName, employeeName } = names;
 
     const gaps = response.unfilled_slots.map(slot =>
@@ -38,8 +38,10 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
                 return `${employeeName(warning.employee_id)}: אין תפקיד פעיל, ולכן לא שובץ`;
             case 'must_work_ignored':
                 return `${employeeName(warning.employee_id)}: אילוץ "חייב" ב${formatDayLabel(warning.date)} (${shiftName(warning.shift_id)}) לא נלקח בחשבון, כי המשמרת לא צריכה אף תפקיד שלו`;
+            case 'must_work_frozen':
+                return `${employeeName(warning.employee_id)}: אילוץ "חייב" ב${formatDayLabel(warning.date)} (${shiftName(warning.shift_id)}) לא התקיים, בגלל החלקים המוקפאים`;
             case 'min_shifts_lowered':
-                return `${employeeName(warning.employee_id)}: מינימום המשמרות הורד מ-${warning.requested} ל-${warning.applied}, כי אין לו מספיק ימים זמינים`;
+                return `${employeeName(warning.employee_id)}: מינימום המשמרות הורד מ-${warning.requested} ל-${warning.applied}, כי אין לו מספיק ימים זמינים${hasFreeze ? ' מחוץ לחלקים המוקפאים' : ''}`;
         }
     });
     return [...gaps, ...warnings];
@@ -50,6 +52,8 @@ interface AutoAssignOptions {
     startDate: string;
     demandMap: Record<string, ShiftDayDemand>;
     names: NameLookups;
+    // What to keep as it is, with the board on screen; missing when nothing is frozen
+    freeze?: AutoScheduleFreeze;
     // Puts the engine's draft on the board of `boardKey`'s week; saving it is a separate step
     onDraft: (assignments: Assignment[], boardKey: string) => void;
 }
@@ -58,7 +62,7 @@ interface AutoAssignOptions {
  * Runs the engine on the week and explains the outcome. The explanation stays until dismissed,
  * the next run, or a week or location change.
  */
-export function useAutoAssign({ locationId, startDate, demandMap, names, onDraft }: AutoAssignOptions) {
+export function useAutoAssign({ locationId, startDate, demandMap, names, freeze, onDraft }: AutoAssignOptions) {
     const [isGenerating, setIsGenerating] = useState(false);
 
     // The explanation belongs to one location and week, like the board (see useScheduleBoard)
@@ -89,7 +93,7 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, onDraft
         try {
             setIsGenerating(true);
             setIssue(null);
-            const response = await generateAutoSchedule(locationId, startDate);
+            const response = await generateAutoSchedule(locationId, startDate, freeze);
 
             // The board keeps its assignments; explain why nothing was found
             if (response.status === 'FAILED') {
@@ -112,7 +116,7 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, onDraft
 
             // Total penalties; lower is better
             const score = `ציון קנסות: ${response.penalty_score ?? '—'} (נמוך יותר = טוב יותר). השיבוץ עדיין לא נשמר.`;
-            const items = describeEngineResult(response, names);
+            const items = describeEngineResult(response, names, !!freeze);
             if (items.length > 0) {
                 // Partial success the user must read: stays above the grid
                 setIssue({

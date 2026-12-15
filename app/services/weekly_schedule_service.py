@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Dict, Iterable, List, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from pydantic import TypeAdapter
 from sqlalchemy import and_, or_, select
@@ -12,7 +12,7 @@ from app.core.constants import DEFAULT_LOCATION_WEIGHTS
 from app.core.enums import ErrorCode, ShiftCategory
 from app.core.errors import AppError
 from app.engine.employee_history import EmployeeHistoricalState
-from app.engine.inputs import WeeklyConstraintInput
+from app.engine.inputs import EngineAssignment, FreezeInput, WeeklyConstraintInput
 from app.engine.schedule_checker import CheckIssue, Placement, check_schedule
 from app.engine.solver import ShiftOptimizer
 from app.services import assignment_sync_service, default_constraints_service, shift_demand_service
@@ -240,16 +240,60 @@ def _load_week_inputs(
     )
 
 
-def generate_weekly_schedule(db: Session, location_id: int, start_date: date) -> schemas.AutoScheduleResponse:
+def _validate_board(
+    db: Session, location_id: int, start_date: date, items: Sequence[schemas.AssignmentCreate]
+) -> Dict[assignment_sync_service.AssignmentKey, models.Assignment]:
+    """
+    Raises SyncValidationError for a week's board Smart Sync would reject. Returns the week's saved
+    rows by (employee_id, shift_id, date).
+    """
+    end_date = start_date + timedelta(days=NUM_DAYS - 1)
+    existing = db.execute(
+        select(models.Assignment).where(
+            models.Assignment.location_id == location_id,
+            models.Assignment.date >= start_date,
+            models.Assignment.date <= end_date,
+        )
+    ).scalars().all()
+    existing_map = {(a.employee_id, a.shift_id, a.date): a for a in existing}
+    assignment_sync_service.validate_items(db, location_id, start_date, end_date, items, existing_map)
+    return existing_map
+
+
+def _freeze_input(freeze: schemas.AutoScheduleFreeze, start_date: date) -> Optional[FreezeInput]:
+    """The request's freeze as the engine reads it (dates become day indexes), or None when it freezes nothing."""
+    if not (freeze.rows or freeze.dates or freeze.employee_ids):
+        return None
+    return FreezeInput(
+        board=tuple(
+            EngineAssignment(a.employee_id, a.shift_id, a.position_id, (a.date - start_date).days)
+            for a in freeze.assignments
+        ),
+        rows=frozenset((r.shift_id, r.position_id) for r in freeze.rows),
+        days=frozenset((d - start_date).days for d in freeze.dates),
+        employee_ids=frozenset(freeze.employee_ids),
+    )
+
+
+def generate_weekly_schedule(
+    db: Session, location_id: int, start_date: date, freeze: Optional[schemas.AutoScheduleFreeze] = None
+) -> schemas.AutoScheduleResponse:
     """
     Orchestrates the schedule process:
     1. Fetch data from DB
     2. Run Solver
     3. Return the draft (nothing is saved; the client saves it through Smart Sync)
+
+    With a freeze, its frozen cards come back in the draft as sent and the engine schedules the
+    rest around them. Raises SyncValidationError when its board is one Smart Sync would reject.
     """
     num_days = NUM_DAYS
 
     # --- 1. Fetch Data ---
+    frozen: Optional[FreezeInput] = None
+    if freeze is not None:
+        _validate_board(db, location_id, start_date, freeze.assignments)
+        frozen = _freeze_input(freeze, start_date)
     inputs = _load_week_inputs(db, location_id, start_date)
 
     # --- 2. Run Engine ---
@@ -265,6 +309,7 @@ def generate_weekly_schedule(db: Session, location_id: int, start_date: date) ->
         num_days=num_days,
         max_time_seconds=config.SOLVER_MAX_SECONDS,
         num_workers=config.SOLVER_NUM_WORKERS,
+        freeze=frozen,
     )
     result = optimizer.solve(inputs.settings, inputs.states)
     logger.info(
@@ -276,12 +321,36 @@ def generate_weekly_schedule(db: Session, location_id: int, start_date: date) ->
     def day(idx: int) -> date:
         return start_date + timedelta(days=idx)
 
+    # Frozen cards keep their own hours; a card the engine placed uses its shift's
+    sent_hours: Dict[Tuple[int, int, int], Tuple[Optional[str], Optional[str]]] = {}
+    if frozen is not None:
+        for a in freeze.assignments:
+            key = (a.employee_id, (a.date - start_date).days, a.shift_id)
+            if key in frozen.cards:
+                sent_hours[key] = (a.start_time, a.end_time)
+
+    def draft_row(a: EngineAssignment) -> schemas.DraftAssignment:
+        start_time, end_time = sent_hours.get((a.employee_id, a.day_idx, a.shift_id), (None, None))
+        return schemas.DraftAssignment(
+            location_id=location_id,
+            employee_id=a.employee_id,
+            shift_id=a.shift_id,
+            position_id=a.position_id,
+            date=day(a.day_idx),
+            start_time=start_time,
+            end_time=end_time,
+        )
+
     warnings: List[schemas.AutoScheduleWarning] = [
         schemas.EmployeeSkippedWarning(employee_id=emp_id) for emp_id in result.skipped_employee_ids
     ]
     warnings += [
         schemas.MustWorkIgnoredWarning(employee_id=i.employee_id, shift_id=i.shift_id, date=day(i.day_idx))
         for i in result.ignored_must_work
+    ]
+    warnings += [
+        schemas.MustWorkFrozenWarning(employee_id=i.employee_id, shift_id=i.shift_id, date=day(i.day_idx))
+        for i in result.frozen_must_work
     ]
     warnings += [
         schemas.MinShiftsLoweredWarning(employee_id=m.employee_id, requested=m.requested, applied=m.applied)
@@ -293,13 +362,7 @@ def generate_weekly_schedule(db: Session, location_id: int, start_date: date) ->
         failure_reason=result.failure_reason,
         penalty_score=result.penalty,
         draft_assignments=[
-            schemas.DraftAssignment(
-                location_id=location_id,
-                employee_id=a.employee_id,
-                shift_id=a.shift_id,
-                position_id=a.position_id,
-                date=day(a.day_idx),
-            )
+            draft_row(a)
             for a in sorted(result.assignments, key=lambda a: (a.day_idx, a.shift_id, a.position_id, a.employee_id))
         ],
         unfilled_slots=[
@@ -339,16 +402,7 @@ def check_weekly_schedule(
     Writes nothing. Raises SyncValidationError for a payload Smart Sync would reject, and
     SHIFT_INVALID_HOURS for a shift with invalid hours.
     """
-    end_date = start_date + timedelta(days=NUM_DAYS - 1)
-    existing = db.execute(
-        select(models.Assignment).where(
-            models.Assignment.location_id == location_id,
-            models.Assignment.date >= start_date,
-            models.Assignment.date <= end_date,
-        )
-    ).scalars().all()
-    existing_map = {(a.employee_id, a.shift_id, a.date): a for a in existing}
-    assignment_sync_service.validate_items(db, location_id, start_date, end_date, items, existing_map)
+    existing_map = _validate_board(db, location_id, start_date, items)
 
     inputs = _load_week_inputs(
         db, location_id, start_date,

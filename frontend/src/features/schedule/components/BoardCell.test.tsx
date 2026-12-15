@@ -71,6 +71,14 @@ describe('BoardCell', () => {
             expect(screen.getByText('Emp #9')).toBeInTheDocument();
         });
 
+        it('marks a frozen chip, which can still be edited', () => {
+            renderCell({ isFrozen: true, onDrop: vi.fn(), onRemove: vi.fn() });
+
+            expect(cardOf('דנה לוי')).toHaveAttribute('title', 'דנה לוי\nמוקפא');
+            expect(cardOf('דנה לוי')).toHaveAttribute('draggable', 'true');
+            expect(screen.getByTitle('הסר עובד')).toBeInTheDocument();
+        });
+
         it('marks a chip above the demand', () => {
             renderCell({ required: 0 });
 

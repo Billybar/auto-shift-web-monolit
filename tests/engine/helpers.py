@@ -2,7 +2,7 @@ from typing import Dict, Iterable, Optional, Set, Tuple
 
 from app.core.enums import ConstraintType
 from app.core.models import ShiftDefinition
-from app.engine.inputs import WeeklyConstraintInput
+from app.engine.inputs import FreezeInput, WeeklyConstraintInput
 from app.engine.solver import ShiftOptimizer, SolveResult
 
 # The role every employee holds unless a test says otherwise
@@ -38,6 +38,7 @@ def solve(
     primary: Optional[Dict[int, Optional[int]]] = None,
     num_days: int = 7,
     max_time_seconds: float = 10.0,
+    freeze: Optional[FreezeInput] = None,
 ) -> SolveResult:
     """
     Runs the full two-phase solve.
@@ -55,6 +56,7 @@ def solve(
     optimizer = ShiftOptimizer(
         employees, shifts, weights, full_demand, positions, primary,
         weekly_constraints=constraints, num_days=num_days, max_time_seconds=max_time_seconds, num_workers=4,
+        freeze=freeze,
     )
     return optimizer.solve(settings or {}, states or {})
 

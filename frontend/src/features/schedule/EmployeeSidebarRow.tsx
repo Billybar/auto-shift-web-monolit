@@ -8,6 +8,7 @@ import { toCssColor } from '@/lib/color';
 import type { Assignment, Employee, Position, ShiftDefinition, WeeklyConstraint } from '@/types';
 import PositionBadge from '@/features/positions/PositionBadge';
 import type { DragPayload } from './hooks/scheduleEdits';
+import FreezeToggle from './components/FreezeToggle';
 
 interface EmployeeSidebarRowProps {
     emp: Employee;
@@ -25,6 +26,9 @@ interface EmployeeSidebarRowProps {
     shifts: ShiftDefinition[];
     // The employee hasn't submitted constraints for the week: it shows their defaults (empty or not)
     hasPendingConstraints: boolean;
+    // The next auto-assign leaves the employee's week as it is
+    isFrozen?: boolean;
+    onToggleFreeze?: (employeeId: number) => void;
 }
 
 const NO_CONSTRAINTS: WeeklyConstraint[] = [];
@@ -42,7 +46,9 @@ export default function SidebarEmployeeRow({
     onEditConstraints,
     weekDates,
     shifts,
-    hasPendingConstraints
+    hasPendingConstraints,
+    isFrozen = false,
+    onToggleFreeze
 }: EmployeeSidebarRowProps) {
     const [isHovered, setIsHovered] = useState(false);
 
@@ -75,14 +81,23 @@ export default function SidebarEmployeeRow({
                     const payload: DragPayload = { type: 'FROM_SIDEBAR', employee_id: emp.id };
                     e.dataTransfer.setData('application/json', JSON.stringify(payload));
                 }}
-                className="h-8 flex-1 min-w-0 rounded border border-slate-200 flex items-center justify-center shadow-sm cursor-grab active:cursor-grabbing hover:opacity-80 transition"
+                className="group relative h-8 flex-1 min-w-0 rounded border border-slate-200 flex items-center justify-center shadow-sm cursor-grab active:cursor-grabbing hover:opacity-80 transition"
                 style={{ 
                     backgroundColor: toCssColor(emp.color),
                     color: '#1e293b' 
                 }}
                 title={`${fullName}\nלחץ וגרור לטבלה כדי לשבץ`}
             >
-                <span className="text-xs font-semibold truncate px-2 drop-shadow-sm block w-full text-center">
+                {/* The row has no room for another button, so the lock sits on the chip: on hover or focus, and always when frozen */}
+                {onToggleFreeze && (
+                    <FreezeToggle
+                        target={fullName}
+                        isFrozen={isFrozen}
+                        onToggle={() => onToggleFreeze(emp.id)}
+                        className={`absolute inset-y-0 right-0.5 z-10 my-auto h-6 bg-white ${isFrozen ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+                    />
+                )}
+                <span className={`text-xs font-semibold truncate px-2 drop-shadow-sm block w-full text-center ${isFrozen ? 'pr-7' : ''}`}>
                     {label || fullName}
                 </span>
                 {heldPositions.length === 0 && (

@@ -1,8 +1,10 @@
+from collections import Counter
+
 from app.core import shift_timing
 from app.core.constants import PERSONAL_WEIGHTS
 from app.core.enums import ConstraintType, ShiftCategory
 from app.engine.employee_history import EmployeeHistoricalState
-from app.engine.inputs import WeeklyConstraintInput
+from app.engine.inputs import FreezeInput, WeeklyConstraintInput
 from app.engine.weights import personal_weight, resolve_weights
 from typing import List, Dict, Optional, Sequence, Tuple
 
@@ -20,13 +22,21 @@ class ConstraintManager:
     Demand coverage is not handled here; see CoverageModel.
     Shifts are read by their hours only (see app/core/shift_timing.py), so a location can have
     any number of them, in any order.
+
+    With a freeze, frozen cards stay even when they break a hard rule, and new placements still
+    have to respect it around them. The lower bounds (weekly minimum, must_work) get slack
+    variables, so leaving every open cell empty is always a solution and the model stays feasible.
     """
 
-    def __init__(self, model, shift_vars, employees, shifts, weights, num_days=7, min_shift_caps: Optional[Dict[int, int]] = None):
+    def __init__(
+        self, model, shift_vars, employees, shifts, weights, num_days=7,
+        min_shift_caps: Optional[Dict[int, int]] = None, freeze: Optional[FreezeInput] = None,
+    ):
         """
         :param shifts: ShiftDefinitions with valid hours (raises InvalidShiftHours otherwise)
         :param min_shift_caps: employee_id -> the most shifts the employee can work this week;
             the hard weekly minimum is lowered to it so it can't make the model infeasible.
+        :param freeze: the frozen parts of the board; None when nothing is frozen
         """
         self.model = model
         self.shift_vars = shift_vars
@@ -35,6 +45,12 @@ class ConstraintManager:
         self.weights = weights
         self.num_days = num_days
         self.min_shift_caps = min_shift_caps or {}
+        self.has_freeze = freeze is not None
+        self.freeze = freeze or FreezeInput()
+        self.frozen_per_day = Counter((e, d) for e, d, _ in self.freeze.cards)
+        # What a run with a freeze falls short of; the solver keeps them as low as possible
+        self.min_shifts_slack: Dict[int, object] = {}
+        self.must_work_slack: List[Tuple[WeeklyConstraintInput, object]] = []
         self.timings = shift_timing.build_timings(shifts)
         self.rest = shift_timing.rest_rules(self.timings.values())
         self.shifts_by_category: Dict[ShiftCategory, List[int]] = {category: [] for category in ShiftCategory}
@@ -56,6 +72,18 @@ class ConstraintManager:
         self._add_hard_constraints(employee_settings, employee_states, weekly_constraints)
         return self._get_objective_terms(employee_settings, employee_states, weekly_constraints)
 
+    def total_slack(self):
+        """How far the weekly minimums and must_work marks are missed. Always 0 without a freeze."""
+        return sum(self.min_shifts_slack.values()) + sum(slack for _, slack in self.must_work_slack)
+
+    def _daily_limit(self, emp_id: int, d: int) -> int:
+        """One shift a day, or the frozen cards of that day when there are more."""
+        return max(1, self.frozen_per_day[(emp_id, d)])
+
+    def _most_shifts(self, emp_id: int) -> int:
+        """The most shifts the daily limits allow in the week (num_days without a freeze)."""
+        return sum(self._daily_limit(emp_id, d) for d in range(self.num_days))
+
     def _mark_variables(self, constraint: WeeklyConstraintInput) -> list:
         """The shift variables of the mark's shifts that day (shifts the model doesn't have are skipped)."""
         emp_id, day_idx = constraint.employee_id, constraint.day_idx
@@ -73,12 +101,16 @@ class ConstraintManager:
         return all_true
 
     def _category_on_day(self, emp_id: int, d: int, category: ShiftCategory):
-        """1 when the employee works a shift of `category` on day d (at most one, by the daily limit)."""
+        """1 when the employee works a shift of `category` on day d (at most one, unless more are frozen)."""
         shift_ids = self.shifts_by_category[category]
         if len(shift_ids) == 1:
             return self.shift_vars[(emp_id, d, shift_ids[0])]
         works = self.model.NewBoolVar(f'{category.value}_e{emp_id}_d{d}')
-        self.model.Add(works == sum(self.shift_vars[(emp_id, d, s)] for s in shift_ids))
+        variables = [self.shift_vars[(emp_id, d, s)] for s in shift_ids]
+        if self._daily_limit(emp_id, d) > 1:
+            self.model.AddMaxEquality(works, variables)
+        else:
+            self.model.Add(works == sum(variables))
         return works
 
     def _rest_after_last_week(self, state) -> List[Tuple[int, int, int]]:
@@ -137,18 +169,28 @@ class ConstraintManager:
         # 2. Daily Limit: One shift per day per employee
         for emp in self.employees:
             for d in range(self.num_days):
-                self.model.Add(sum(self.shift_vars[(emp.id, d, s.id)] for s in self.shifts) <= 1)
+                self.model.Add(
+                    sum(self.shift_vars[(emp.id, d, s.id)] for s in self.shifts) <= self._daily_limit(emp.id, d)
+                )
 
         # 3. Weekly Limits (from EmployeeSettings)
         for emp in self.employees:
             settings = employee_settings.get(emp.id)
             if settings:
                 all_emp_shifts = [self.shift_vars[(emp.id, d, s.id)] for d in range(self.num_days) for s in self.shifts]
-                self.model.Add(sum(all_emp_shifts) <= settings.max_shifts_per_week)
+                frozen_count = sum(self.frozen_per_day[(emp.id, d)] for d in range(self.num_days))
+                self.model.Add(sum(all_emp_shifts) <= max(settings.max_shifts_per_week, frozen_count))
+                if emp.id in self.freeze.employee_ids:
+                    continue  # The whole week is fixed, so there is no minimum to reach
                 min_shifts = settings.min_shifts_per_week
                 if emp.id in self.min_shift_caps:
                     min_shifts = min(min_shifts, self.min_shift_caps[emp.id])
-                self.model.Add(sum(all_emp_shifts) >= min_shifts)
+                if self.has_freeze and min_shifts > 0:
+                    slack = self.model.NewIntVar(0, min_shifts, f'min_shifts_slack_e{emp.id}')
+                    self.min_shifts_slack[emp.id] = slack
+                    self.model.Add(sum(all_emp_shifts) + slack >= min_shifts)
+                else:
+                    self.model.Add(sum(all_emp_shifts) >= min_shifts)
 
         # 4. Enforce Specific Weekly Employee Constraints (Time-offs / Blocks).
         # A constraint covers a constraints-board row, which may stand for several shifts
@@ -162,19 +204,25 @@ class ConstraintManager:
                     self.model.Add(variable == 0)
             elif constraint.type == ConstraintType.MUST_WORK:
                 # Forced assignment: Employee works one of these shifts (exactly one, by the daily limit)
+                if self.has_freeze:
+                    slack = self.model.NewBoolVar(f'must_work_slack_{len(self.must_work_slack)}')
+                    self.must_work_slack.append((constraint, slack))
+                    variables = variables + [slack]
                 self.model.Add(sum(variables) >= 1)
 
         for emp in self.employees:
             # 5. Minimum rest: no two shifts less than MIN_REST apart (e.g. night, then the next morning)
             for first, second, offset in self.rest.hard:
                 for d in range(self.num_days - offset):
+                    if {(emp.id, d, first), (emp.id, d + offset, second)} <= self.freeze.cards.keys():
+                        continue  # Both stay as they are
                     self.model.Add(
                         self.shift_vars[(emp.id, d, first)] + self.shift_vars[(emp.id, d + offset, second)] <= 1
                     )
 
             # 5b. The same across the week boundary, from the end of the employee's last shift last week
             for d, shift_id, rest in self._rest_after_last_week(employee_states.get(emp.id)):
-                if rest < shift_timing.MIN_REST:
+                if rest < shift_timing.MIN_REST and (emp.id, d, shift_id) not in self.freeze.cards:
                     self.model.Add(self.shift_vars[(emp.id, d, shift_id)] == 0)
 
         # 6. Max Work Streak (at most MAX_WORK_STREAK days in a row, considering history)
@@ -197,9 +245,22 @@ class ConstraintManager:
                 limit = run - streak
                 # Apply historical constraint if within current week
                 if 0 < limit <= self.num_days:
-                    self.model.Add(sum(work_days_vars[0:limit]) < limit)
+                    self._limit_streak(emp.id, work_days_vars, limit)
             else:
-                self.model.Add(sum(work_days_vars) < run)
+                self._limit_streak(emp.id, work_days_vars, run)
+
+    def _limit_streak(self, emp_id: int, work_days_vars: list, limit: int) -> None:
+        """
+        Forbids working all of the week's first `limit` days. When frozen cards already do, they
+        stay and the streak isn't made longer: the next day without one is off.
+        """
+        frozen_days = [self.frozen_per_day[(emp_id, d)] > 0 for d in range(self.num_days)]
+        if self.num_days < limit or not all(frozen_days[:limit]):
+            self.model.Add(sum(work_days_vars[:limit]) < limit)
+            return
+        next_open = next((d for d in range(limit, self.num_days) if not frozen_days[d]), None)
+        if next_open is not None:
+            self.model.Add(work_days_vars[next_open] == 0)
 
     def _get_objective_terms(self, employee_settings, employee_states, weekly_constraints=None):
         objective_terms = []
@@ -252,7 +313,10 @@ class ConstraintManager:
                 all_emp_shifts = [self.shift_vars[(emp.id, d, s.id)] for d in range(self.num_days) for s in self.shifts]
                 total_worked = sum(all_emp_shifts)
 
-                delta = self.model.NewIntVar(0, self.num_days, f'delta_target_e{emp.id}')
+                # Wide enough for any frozen week, so the bound itself can't make the model infeasible
+                most_shifts = self._most_shifts(emp.id)
+                most_delta = most_shifts + abs(target) if self.has_freeze else most_shifts
+                delta = self.model.NewIntVar(0, most_delta, f'delta_target_e{emp.id}')
                 self.model.Add(total_worked - target <= delta)
                 self.model.Add(target - total_worked <= delta)
                 objective_terms.append(delta * w['TARGET_SHIFTS'])
@@ -267,7 +331,7 @@ class ConstraintManager:
                     # Negative limits (the API doesn't reject them) are read as 0
                     max_value = getattr(settings, max_attr)
                     if max_value is not None:
-                        excess = self.model.NewIntVar(0, self.num_days, f'{max_attr}_excess_e{emp.id}')
+                        excess = self.model.NewIntVar(0, most_shifts, f'{max_attr}_excess_e{emp.id}')
                         self.model.Add(worked <= max(max_value, 0) + excess)
                         objective_terms.append(excess * w[max_attr.upper()])
                     min_value = getattr(settings, min_attr)
@@ -306,7 +370,7 @@ class ConstraintManager:
                         objective_terms.append(is_three_nights * triple_w)
 
         # 5. Preferred rows: a penalty when the employee doesn't get one of the row's shifts that day
-        # (the daily limit keeps the sum at 0 or 1)
+        # (the daily limit keeps the sum at 0 or 1; the solver drops wishes a frozen card already meets)
         for constraint in weekly_constraints or []:
             if constraint.type != ConstraintType.PREFER_TO:
                 continue

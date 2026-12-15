@@ -4,7 +4,8 @@ Typed inputs of the engine. Services build them from ORM rows; this module impor
 app.core.enums, so the engine stays free of the DB and HTTP layers.
 """
 from dataclasses import dataclass
-from typing import Tuple
+from functools import cached_property
+from typing import Dict, FrozenSet, Tuple
 
 from app.core.enums import ConstraintType
 
@@ -19,3 +20,39 @@ class WeeklyConstraintInput:
     day_idx: int
     shift_ids: Tuple[int, ...]
     type: ConstraintType
+
+
+@dataclass(frozen=True)
+class EngineAssignment:
+    """One card on the board: the employee fills this role in this shift on day_idx."""
+    employee_id: int
+    shift_id: int
+    position_id: int
+    day_idx: int
+
+
+@dataclass(frozen=True)
+class FreezeInput:
+    """
+    The parts of the board a run leaves as they are: whole rows, whole days and whole employees.
+    Nobody enters or leaves a frozen cell, so its empty slots stay empty. The default freezes nothing.
+    """
+    # The whole current board; only its frozen cards are read
+    board: Tuple[EngineAssignment, ...] = ()
+    # (shift_id, position_id)
+    rows: FrozenSet[Tuple[int, int]] = frozenset()
+    days: FrozenSet[int] = frozenset()
+    employee_ids: FrozenSet[int] = frozenset()
+
+    def is_closed(self, employee_id: int, day_idx: int, shift_id: int, position_id: int) -> bool:
+        """True when the run may not change whether the employee fills this role here."""
+        return day_idx in self.days or employee_id in self.employee_ids or (shift_id, position_id) in self.rows
+
+    @cached_property
+    def cards(self) -> Dict[Tuple[int, int, int], int]:
+        """The frozen cards: (employee_id, day_idx, shift_id) -> position_id."""
+        return {
+            (a.employee_id, a.day_idx, a.shift_id): a.position_id
+            for a in self.board
+            if self.is_closed(a.employee_id, a.day_idx, a.shift_id, a.position_id)
+        }

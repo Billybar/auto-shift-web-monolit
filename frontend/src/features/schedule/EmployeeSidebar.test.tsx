@@ -275,4 +275,27 @@ describe('EmployeeSidebar', () => {
             expect(screen.getByText('הערה:')).toBeInTheDocument();
         });
     });
+
+    describe('the lock', () => {
+        it('is missing when the parent passes no freeze', () => {
+            renderSidebar();
+
+            expect(screen.queryByRole('button', { name: /הקפאה/ })).not.toBeInTheDocument();
+        });
+
+        it('freezes the employee, and shows who is frozen', async () => {
+            const toggleEmployee = vi.fn();
+            const { user } = renderSidebar({ freeze: { isEmployeeFrozen: id => id === NO_ROLE_EMP.id, toggleEmployee } });
+
+            const open = screen.getByRole('button', { name: 'הקפאה: עובד 1' });
+            expect(open).toHaveAttribute('aria-pressed', 'false');
+            await user.click(open);
+            expect(toggleEmployee).toHaveBeenLastCalledWith(GUARD_EMP.id);
+
+            const closed = screen.getByRole('button', { name: 'ביטול הקפאה: עובד 2' });
+            expect(closed).toHaveAttribute('aria-pressed', 'true');
+            await user.click(closed);
+            expect(toggleEmployee).toHaveBeenLastCalledWith(NO_ROLE_EMP.id);
+        });
+    });
 });

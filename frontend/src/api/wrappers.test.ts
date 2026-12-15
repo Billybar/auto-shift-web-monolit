@@ -223,6 +223,15 @@ describe('api wrappers', () => {
             });
         });
 
+        it('generateAutoSchedule sends the frozen parts with the board', async () => {
+            const parts = { rows: [{ shift_id: 1, position_id: 3 }], dates: [WEEK], employee_ids: [7] };
+
+            expect(await assignments.generateAutoSchedule(5, WEEK, { ...parts, assignments: [ASSIGNMENT] })).toBe(RESULT);
+            expect(apiClient.post).toHaveBeenCalledWith('/api/assignments/auto-generate/5', { ...parts, assignments: PAYLOAD }, {
+                params: { start_date: WEEK }, timeout: 300_000,
+            });
+        });
+
         it('checkSchedule checks the board', async () => {
             expect(await assignments.checkSchedule(5, WEEK, [ASSIGNMENT])).toBe(RESULT);
             expect(apiClient.post).toHaveBeenCalledWith('/api/assignments/check/5', PAYLOAD, {

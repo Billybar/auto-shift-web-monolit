@@ -8,8 +8,11 @@ import type { DragPayload, Placement, SlotTarget } from './hooks/scheduleEdits';
 import { buildRoleGroups, groupByCell, manualRowsKey } from './hooks/scheduleGridRows';
 import { toDateStr } from './hooks/scheduleWeek';
 import { dividerClass as shiftDividerClass, THIN_DIVIDER } from './hooks/shiftAppearance';
+import { formatDayLabel } from './hooks/scheduleLabels';
 import type { ShiftAppearancePatch } from './hooks/useShiftAppearance';
+import type { ScheduleFreeze } from './hooks/useScheduleFreeze';
 import BoardCell from './components/BoardCell';
+import FreezeToggle from './components/FreezeToggle';
 import ReadOnlyChip from './components/ReadOnlyChip';
 import ShiftEditMenu from './components/ShiftEditMenu';
 
@@ -42,6 +45,8 @@ export interface ScheduleGridProps {
     // Sets the line under a shift or its background colour, from its edit menu; savingAppearanceId is the one being saved
     onUpdateShiftAppearance?: (shiftId: number, patch: ShiftAppearancePatch) => void;
     savingAppearanceId?: number | null;
+    // Rows, days and employees the next auto-assign leaves as they are; a lock on each row and day
+    freeze?: Pick<ScheduleFreeze, 'isRowFrozen' | 'isDateFrozen' | 'isFrozen' | 'toggleRow' | 'toggleDate'>;
 }
 
 export default function ScheduleGrid({
@@ -63,6 +68,7 @@ export default function ScheduleGrid({
     movingShiftId = null,
     onUpdateShiftAppearance,
     savingAppearanceId = null,
+    freeze,
 }: ScheduleGridProps) {
     const assignmentsByCell = useMemo(() => groupByCell(assignments), [assignments]);
 
@@ -128,6 +134,14 @@ export default function ScheduleGrid({
                                 <div className="text-xs text-slate-500">
                                     {date.toLocaleDateString('he-IL', { month: 'numeric', day: 'numeric' })}
                                 </div>
+                                {freeze && (
+                                    <FreezeToggle
+                                        target={formatDayLabel(dateStrs[idx])}
+                                        isFrozen={freeze.isDateFrozen(dateStrs[idx])}
+                                        onToggle={() => freeze.toggleDate(dateStrs[idx])}
+                                        className="absolute left-1 top-1"
+                                    />
+                                )}
                             </th>
                         ))}
                     </tr>
@@ -187,6 +201,13 @@ export default function ScheduleGrid({
                                                     })}
                                                 />
                                             )}
+                                            {freeze && (
+                                                <FreezeToggle
+                                                    target={`${shift.name} · ${position.name}`}
+                                                    isFrozen={freeze.isRowFrozen(shift.id, position.id)}
+                                                    onToggle={() => freeze.toggleRow(shift.id, position.id)}
+                                                />
+                                            )}
                                             <div className="font-medium text-slate-800">{shift.name}</div>
                                         </div>
                                         {showRoles && !position.is_active && <div className="text-[10px] text-slate-500 mt-0.5">(בארכיון)</div>}
@@ -215,6 +236,7 @@ export default function ScheduleGrid({
                                     const cellKey = demandKey(shift.id, dateStr, position.id);
                                     // Archived roles have no demand, and theirs can't be edited
                                     const required = position.is_active ? (demandMap[cellKey]?.required_employees ?? 0) : 0;
+                                    const cellAssignments = assignmentsByCell[cellKey] ?? [];
                                     const canChangeSlots = !!onChangeSlots && position.is_active && cellKey in demandMap;
 
                                     return (
@@ -226,13 +248,19 @@ export default function ScheduleGrid({
                                             slotIndex={slotIndex}
                                             dividerClass={dividerClass}
                                             background={background}
-                                            cellAssignments={assignmentsByCell[cellKey] ?? []}
+                                            cellAssignments={cellAssignments}
                                             required={required}
                                             employeesMap={employeesMap}
                                             employeeLabels={employeeLabels}
                                             issuesByPlacement={issuesByPlacement}
                                             onChangeSlots={canChangeSlots ? (delta) => onChangeSlots(shift.id, dateStr, position.id, delta) : undefined}
                                             isPending={!!pendingCells?.has(cellKey)}
+                                            isFrozen={freeze?.isFrozen({
+                                                shiftId: shift.id,
+                                                positionId: position.id,
+                                                date: dateStr,
+                                                employeeId: cellAssignments[slotIndex]?.employee_id,
+                                            })}
                                             onDrop={onDrop}
                                             onRemove={onRemove}
                                             onUpdateHours={onUpdateHours}

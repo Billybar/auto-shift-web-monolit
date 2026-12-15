@@ -1,6 +1,6 @@
 // src/features/schedule/components/BoardCell.tsx
 import type { DragEvent } from 'react';
-import { X, Plus, Minus } from 'lucide-react';
+import { Lock, X, Plus, Minus } from 'lucide-react';
 
 import IconButton from '@/components/ui/IconButton';
 import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
@@ -27,11 +27,16 @@ export interface BoardCellProps {
     // Missing when the cell's demand can't be changed (an employee, or an archived role)
     onChangeSlots?: (delta: 1 | -1) => void;
     isPending: boolean;
+    // Auto-assign leaves this cell as it is; it can still be edited by hand
+    isFrozen?: boolean;
     // Edits; missing for an employee, who only views the board (no drag, remove button or hours editor)
     onDrop?: (payload: DragPayload, target: SlotTarget) => void;
     onRemove?: (placement: Placement) => void;
     onUpdateHours?: (placement: Placement, startTime: string, endTime: string) => void;
 }
+
+// Faint stripes over the cell's background, whatever its colour
+const FROZEN_CLASS = 'bg-[repeating-linear-gradient(135deg,transparent_0_5px,rgb(100_116_139/0.22)_5px_7px)]';
 
 /** One day of one board row: an assigned chip, an empty slot of the demand, or a blank cell. */
 export default function BoardCell({
@@ -48,6 +53,7 @@ export default function BoardCell({
     issuesByPlacement,
     onChangeSlots,
     isPending,
+    isFrozen = false,
     onDrop,
     onRemove,
     onUpdateHours,
@@ -77,6 +83,7 @@ export default function BoardCell({
     const cardTitle = [
         ...(slotAssignment ? [fullName] : []),
         ...(isExtraAssignment ? ['מעל התקן'] : []),
+        ...(isFrozen ? ['מוקפא'] : []),
         ...(checkIssues ?? []),
     ].join('\n');
 
@@ -98,7 +105,7 @@ export default function BoardCell({
 
     return (
         <td
-            className={`p-1 border-b border-r align-middle bg-white hover:bg-slate-50 transition-colors ${dividerClass}`}
+            className={`p-1 border-b border-r align-middle bg-white hover:bg-slate-50 transition-colors ${isFrozen ? FROZEN_CLASS : ''} ${dividerClass}`}
             style={background ? { backgroundColor: background } : undefined}
             onDragOver={onDrop && ((e) => e.preventDefault())}
             onDrop={onDrop && handleDrop}
@@ -127,6 +134,7 @@ export default function BoardCell({
                             color: '#1e293b'
                         }}
                     >
+                        {isFrozen && <Lock size={10} className="ms-1 shrink-0" aria-hidden="true" />}
                         <span className="text-xs font-semibold truncate px-1 w-full text-center">
                             {displayName}
                         </span>

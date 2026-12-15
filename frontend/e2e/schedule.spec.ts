@@ -7,12 +7,12 @@ const emptySlotButtons = (page: Page) => page.getByRole('button', { name: 'הס�
 /** A board chip of this employee: its tooltip is the full name (no issues, not above demand). */
 const boardChip = (page: Page, fullName: string) => page.locator(`td [title="${fullName}"]`);
 
-/** Runs the engine and waits for its answer; the caller asserts the outcome. */
+/** Runs the engine, waits for its answer and returns it; the caller asserts the outcome. */
 async function autoAssign(page: Page) {
     // Under a parallel run the solve can take several seconds, past the default assertion timeout
     const solved = page.waitForResponse((r) => r.url().includes('/api/assignments/auto-generate/'), { timeout: 30_000 });
     await page.getByRole('button', { name: 'שיבוץ אוטומטי' }).click();
-    await solved;
+    return solved;
 }
 
 /** Saves the board through the toolbar and its confirm dialog. */
@@ -38,6 +38,44 @@ test.describe('the schedule (manager)', () => {
 
         await page.getByRole('button', { name: 'בדיקת סידור' }).click();
         await expect(toast(page, 'לא נמצאו הפרות')).toBeVisible();
+    });
+
+    test('a frozen row and a frozen employee stay as they are when auto-assign runs again', async ({ managerPage: page }) => {
+        await autoAssign(page);
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+
+        // Freeze the first row and empty one of its slots: a run that ignored the freeze would fill it
+        const rowLock = page.locator('td').getByRole('button', { name: /^הקפאה: / }).first();
+        const rowName = (await rowLock.getAttribute('aria-label'))!.replace('הקפאה: ', '');
+        await rowLock.click();
+        const frozenRow = page.locator('tr').filter({ has: page.getByRole('button', { name: `ביטול הקפאה: ${rowName}` }) });
+        const card = frozenRow.locator('td [title*="מוקפא"]').first();
+        await card.hover();
+        await card.getByRole('button', { name: 'הסר עובד' }).click();
+        await expect(emptySlotButtons(page)).toHaveCount(1);
+
+        // The lock shows on the name when it is hovered; a click must reach it, not the name painted in the same place
+        const sidebarChip = page.locator('[draggable="true"][title*="לחץ וגרור לטבלה"]').first();
+        await sidebarChip.hover();
+        await sidebarChip.getByRole('button', { name: /^הקפאה: / }).click();
+        await expect(page.getByText('מוקפא: שורה אחת · עובד אחד')).toBeVisible();
+
+        const rowBefore = await frozenRow.locator('td').allInnerTexts();
+        const response = await autoAssign(page);
+        await expect(page.getByText('השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות')).toBeVisible();
+
+        expect(await frozenRow.locator('td').allInnerTexts()).toEqual(rowBefore);
+        await expect(emptySlotButtons(page)).toHaveCount(1);
+        const sent = response.request().postDataJSON();
+        const weekOfFrozenEmployee = (cards: { employee_id: number; shift_id: number; position_id: number; date: string }[]) =>
+            cards.filter(c => c.employee_id === sent.employee_ids[0]).map(c => `${c.date} ${c.shift_id} ${c.position_id}`).sort();
+        expect(weekOfFrozenEmployee(sent.assignments).length).toBeGreaterThan(0);
+        expect(weekOfFrozenEmployee((await response.json()).draft_assignments)).toEqual(weekOfFrozenEmployee(sent.assignments));
+
+        // Without the freeze the slot is filled again
+        await page.getByRole('button', { name: 'ביטול הקפאה', exact: true }).click();
+        await autoAssign(page);
+        await expect(emptySlotButtons(page)).toHaveCount(0);
     });
 
     test('publishes the week to the employees, and takes it back', async ({ managerPage: page }) => {

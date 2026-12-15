@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-    checkSchedule, getAssignments, getSchedulePublication, saveAssignments, setSchedulePublication,
+    checkSchedule, generateAutoSchedule, getAssignments, getSchedulePublication, saveAssignments, setSchedulePublication,
 } from '@/api/assignments';
 import { getConstraintGroups } from '@/api/constraintGroups';
 import { getDemoStatus } from '@/api/demo';
@@ -25,6 +25,7 @@ import SchedulePage from './SchedulePage';
 vi.mock('@/api/assignments', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/assignments')>()),
     getAssignments: vi.fn(),
+    generateAutoSchedule: vi.fn(),
     saveAssignments: vi.fn(),
     checkSchedule: vi.fn(),
     getSchedulePublication: vi.fn(),
@@ -239,6 +240,8 @@ describe('SchedulePage', () => {
             expect(screen.queryByText('הסידור לשבוע זה טרם פורסם')).not.toBeInTheDocument();
             // No shift menu: an employee can't add rows or reorder the shifts
             expect(screen.queryByRole('button', { name: 'עריכת משמרת' })).not.toBeInTheDocument();
+            // No locks: only staff run the auto-assign
+            expect(screen.queryByRole('button', { name: /הקפאה/ })).not.toBeInTheDocument();
         });
 
         it('says when the week is not published yet', async () => {
@@ -380,6 +383,36 @@ describe('SchedulePage', () => {
             const title = await screen.findByText('לא הוגדר תקן לשבוע זה');
             await user.click(screen.getByRole('button', { name: 'סגירה' }));
             expect(title).not.toBeInTheDocument();
+        });
+
+        it('keeps the frozen parts of the board on screen, until the freeze is cleared', async () => {
+            vi.mocked(getWeeklyDemand).mockImplementation(async (_location, start) => [
+                { shift_id: MORNING.id, position_id: GUARD.id, date: start, required_employees: 1, is_override: false },
+            ]);
+            vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
+                status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
+                unfilled_slots: [], warnings: [],
+            }));
+            const { user } = renderPage();
+            const run = async (times: number) => {
+                await user.click(screen.getByRole('button', { name: 'שיבוץ אוטומטי' }));
+                await waitFor(() => expect(notify.success).toHaveBeenCalledTimes(times));
+            };
+
+            await user.click(await screen.findByRole('button', { name: /^הקפאה: עובד 9$/ }));
+            await user.click(screen.getByRole('button', { name: `הקפאה: ${MORNING.name} · ${GUARD.name}` }));
+            expect(screen.getByText(/מוקפא: שורה אחת · עובד אחד/)).toBeInTheDocument();
+            await run(1);
+
+            const { startDate, assignments } = loadedWeek();
+            expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, {
+                assignments, rows: [{ shift_id: MORNING.id, position_id: GUARD.id }], dates: [], employee_ids: [DANA.id],
+            });
+
+            await user.click(screen.getByRole('button', { name: 'ביטול הקפאה' }));
+            expect(screen.queryByText(/מוקפא:/)).not.toBeInTheDocument();
+            await run(2);
+            expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, undefined);
         });
     });
 

@@ -586,6 +586,15 @@ export interface ImportConstraintsResult {
     missing_employees_ids: string[];
 }
 
+// The parts of the board auto-assign leaves exactly as they are, empty slots included: the optional
+// body of POST /api/assignments/auto-generate/{location_id}. Nothing of it is saved.
+export interface AutoScheduleFreeze {
+    assignments: Assignment[]; // the whole week's board, unsaved edits included
+    rows: { shift_id: number; position_id: number }[]; // one role of one shift, for the whole week
+    dates: string[]; // "YYYY-MM-DD"
+    employee_ids: number[];
+}
+
 // A role slot auto-assign could not fill
 export interface UnfilledSlot {
     shift_id: number;
@@ -598,6 +607,8 @@ export interface UnfilledSlot {
 export type AutoScheduleWarning =
     | { code: 'employee_skipped_no_positions'; employee_id: number }
     | { code: 'must_work_ignored'; employee_id: number; shift_id: number; date: string }
+    // Couldn't be kept around the frozen parts
+    | { code: 'must_work_frozen'; employee_id: number; shift_id: number; date: string }
     | { code: 'min_shifts_lowered'; employee_id: number; requested: number; applied: number };
 
 // Result of POST /api/assignments/auto-generate/{location_id} (weekly_schedule_service.generate_weekly_schedule)

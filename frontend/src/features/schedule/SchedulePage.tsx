@@ -15,6 +15,7 @@ import { useDemo } from '@/features/demo/hooks/useDemo';
 import { useScheduleWeek } from './hooks/scheduleWeek';
 import { useScheduleBoard } from './hooks/useScheduleBoard';
 import { useAutoAssign } from './hooks/useAutoAssign';
+import { describeFreeze, summarizeFreeze, useScheduleFreeze } from './hooks/useScheduleFreeze';
 import { useLocationWeights } from './hooks/useLocationWeights';
 import { useWeeklyDemand } from './hooks/useWeeklyDemand';
 import { useSchedulePublication } from './hooks/useSchedulePublication';
@@ -60,11 +61,14 @@ export default function SchedulePage() {
     const scheduleCheck = useScheduleCheck(locationId, week.startDate, board.assignments, names);
     // Who hasn't submitted constraints this week (sidebar marker); empty once the week is published
     const pendingConstraintIds = useConstraintSubmissions(locationId, week.startDate, publication.isPublished, !isEmployee);
+    // What the next auto-assign leaves as it is
+    const freeze = useScheduleFreeze(locationId, week.startDate);
     const autoAssign = useAutoAssign({
         locationId,
         startDate: week.startDate,
         demandMap: demand.demandMap,
         names,
+        freeze: freeze.toRequest(board.assignments),
         onDraft: board.replaceAll,
     });
 
@@ -215,6 +219,7 @@ export default function SchedulePage() {
                     shifts={board.shifts}
                     weekDates={week.dateStrs}
                     pendingConstraintIds={pendingConstraintIds}
+                    freeze={freeze}
                 />
             )}
             <div className="flex flex-col space-y-3 flex-grow overflow-hidden min-w-0">
@@ -235,6 +240,11 @@ export default function SchedulePage() {
                         onPublish: handlePublish,
                         onUnpublish: handleUnpublish,
                         isUpdatingPublication: publication.isUpdating,
+                        freeze: freeze.isActive ? {
+                            summary: summarizeFreeze(freeze.selection),
+                            details: describeFreeze(freeze.selection, names),
+                            onClear: freeze.clear,
+                        } : undefined,
                         yalamExport: isDemo ? undefined : {
                             onExport: () => void handleOpenYalamExport(),
                             disabledReason: hasYalamUnit
@@ -305,6 +315,7 @@ export default function SchedulePage() {
                                 movingShiftId: shiftOrder.movingId,
                                 onUpdateShiftAppearance: shiftAppearance.update,
                                 savingAppearanceId: shiftAppearance.savingId,
+                                freeze,
                             })}
                         />
                     </>

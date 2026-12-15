@@ -4,6 +4,7 @@ import IconButton from '@/components/ui/IconButton';
 import { Input, Select } from '@/components/ui/Input';
 import { useStoredFlag } from '@/hooks/useStoredFlag';
 import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
+import type { ScheduleFreeze } from './hooks/useScheduleFreeze';
 import EmployeeSidebarRow from './EmployeeSidebarRow';
 
 // The role badges under each employee can be hidden; the choice stays in this browser
@@ -27,6 +28,8 @@ interface EmployeeSidebarProps {
     weekDates: string[];
     // Employees who haven't submitted constraints for the week (their week shows their defaults)
     pendingConstraintIds: ReadonlySet<number>;
+    // Employees whose week the next auto-assign leaves as it is; a lock on each name
+    freeze?: Pick<ScheduleFreeze, 'isEmployeeFrozen' | 'toggleEmployee'>;
 }
 
 export default function EmployeeSidebar({
@@ -40,7 +43,8 @@ export default function EmployeeSidebar({
     onEditConstraints,
     shifts,
     weekDates,
-    pendingConstraintIds
+    pendingConstraintIds,
+    freeze
 }: EmployeeSidebarProps) {
     const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
     const activePositions = positions.filter(p => p.is_active);
@@ -129,6 +133,8 @@ export default function EmployeeSidebar({
                         shifts={shifts}
                         weekDates={weekDates}
                         hasPendingConstraints={pendingConstraintIds.has(emp.id)}
+                        isFrozen={freeze?.isEmployeeFrozen(emp.id)}
+                        onToggleFreeze={freeze?.toggleEmployee}
                     />
                 ))}
             </div>

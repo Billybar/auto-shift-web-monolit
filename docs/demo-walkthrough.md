@@ -61,6 +61,8 @@ Hover an assigned name and click × (הסר עובד) to remove them, then drag 
 
 To change someone's availability, click the number next to their name: their constraints for the week open in a popup. Edit them, click **שמור אילוצים** (Save constraints), then run **שיבוץ אוטומטי** (Auto-assign) again to use them.
 
+Like part of the week but not all of it? Click the lock next to a shift or a day, or hover a name in the team list and click its lock (הקפאה, freeze). The next auto-assign keeps the frozen parts exactly as they are, empty slots included, and schedules only the rest. **ביטול הקפאה** (Unfreeze) at the top releases everything.
+
 Now click **בדיקת סידור** (Check schedule). It checks the board against the same rules the engine never breaks. Try dragging someone into a shift they marked as unavailable: the check lists the problem and marks the card in red.
 
 ## 4. Publish it

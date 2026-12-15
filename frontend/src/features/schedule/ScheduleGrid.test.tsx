@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { testPosition, testShift } from '@/test/fixtures';
+import { formatDayLabel } from './hooks/scheduleLabels';
 import ScheduleGrid from './ScheduleGrid';
 import type { ScheduleGridProps } from './ScheduleGrid';
 
@@ -170,5 +171,53 @@ describe('ScheduleGrid shift look', () => {
         expect(labelCell('ערב')).toHaveClass('border-t-2');
         expect(labelCell('ערב')).not.toHaveClass('border-t-[6px]');
         expect(labelCell('לילה')).toHaveClass('border-t-[3px]');
+    });
+});
+
+describe('ScheduleGrid freeze', () => {
+    const SUN = '2026-11-29';
+    const SUN_LABEL = formatDayLabel(SUN);
+
+    /** The grid's freeze, with nothing frozen unless the test says so. */
+    const makeFreeze = (overrides: Partial<NonNullable<ScheduleGridProps['freeze']>> = {}) => ({
+        isRowFrozen: () => false, isDateFrozen: () => false, isFrozen: () => false, toggleRow: vi.fn(), toggleDate: vi.fn(),
+        ...overrides,
+    });
+
+    it('has no locks on a board that only shows', () => {
+        renderGrid();
+
+        expect(screen.queryByRole('button', { name: /הקפאה/ })).not.toBeInTheDocument();
+    });
+
+    it('freezes a row or a day from its lock', async () => {
+        const freeze = makeFreeze();
+        const { user } = renderGrid({ freeze });
+
+        await user.click(screen.getByRole('button', { name: `הקפאה: ערב · ${GUARD.name}` }));
+        expect(freeze.toggleRow).toHaveBeenCalledWith(EVENING.id, GUARD.id);
+
+        await user.click(screen.getByRole('button', { name: `הקפאה: ${SUN_LABEL}` }));
+        expect(freeze.toggleDate).toHaveBeenCalledWith(SUN);
+    });
+
+    it('shows which locks are closed', () => {
+        renderGrid({ freeze: makeFreeze({ isRowFrozen: shiftId => shiftId === MORNING.id, isDateFrozen: () => true }) });
+
+        expect(screen.getByRole('button', { name: `ביטול הקפאה: בוקר · ${GUARD.name}` })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByRole('button', { name: `הקפאה: ערב · ${GUARD.name}` })).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByRole('button', { name: `ביטול הקפאה: ${SUN_LABEL}` })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('marks the cards of a frozen employee only', () => {
+        const card = (employeeId: number) => ({ employee_id: employeeId, shift_id: MORNING.id, position_id: GUARD.id, date: SUN });
+        renderGrid({
+            assignments: [card(8), card(9)],
+            freeze: makeFreeze({ isFrozen: cell => cell.employeeId === 9 }),
+        });
+
+        const tooltip = (name: string) => screen.getByText(name).closest('[draggable]')!.getAttribute('title');
+        expect(tooltip('Emp #8')).not.toContain('מוקפא');
+        expect(tooltip('Emp #9')).toContain('מוקפא');
     });
 });

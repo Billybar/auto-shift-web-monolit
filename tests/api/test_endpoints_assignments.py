@@ -7,7 +7,8 @@ from main import app
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from app.core.models import ShiftDemand
+from app.core.enums import ConstraintType
+from app.core.models import ShiftDemand, WeeklyConstraint
 from tests.factories import admin_user, default_position, login_as, make_employee, make_location, make_position, make_shift, scheduler_user, employee_user 
 
 
@@ -360,6 +361,149 @@ def test_auto_generate_with_nobody_staffable_returns_error_code(client, db_sessi
 
     assert response.status_code == 409
     assert response.json()["code"] == "schedule_no_staffable_employees"
+
+
+# ==========================================
+# Auto-assign with frozen parts
+# ==========================================
+
+
+def _auto_generate(client, location_id, body=None):
+    return client.post(f"/api/assignments/auto-generate/{location_id}", params={"start_date": str(SUNDAY)}, json=body)
+
+
+def test_auto_generate_returns_the_frozen_cards_as_sent(client, db_session, role_site):
+    """
+    The engine alone would put 'both' as the supervisor and 'only_guard' as the guard. With 'both'
+    frozen as the guard, the guard slot is taken and nobody is left to supervise.
+    """
+    location, supervisor, guard, morning, only_guard, both = role_site
+    frozen_card = {
+        "employee_id": both.id, "shift_id": morning.id, "position_id": guard.id, "date": str(SUNDAY),
+        "start_time": "08:30", "end_time": "14:00",
+    }
+    open_card = {"employee_id": only_guard.id, "shift_id": morning.id, "position_id": guard.id, "date": "2026-10-26"}
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id, {
+        "assignments": [frozen_card, open_card], "rows": [{"shift_id": morning.id, "position_id": guard.id}],
+        "dates": [], "employee_ids": [],
+    })
+    kept_by_employee = _auto_generate(client, location.id, {"assignments": [frozen_card], "employee_ids": [both.id]})
+    kept_by_date = _auto_generate(client, location.id, {"assignments": [frozen_card], "dates": [str(SUNDAY)]})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    # Both cards are in the frozen row; the one without its own hours has none in the draft either
+    assert body["draft_assignments"] == [
+        {"location_id": location.id, **frozen_card},
+        {"location_id": location.id, **open_card, "start_time": None, "end_time": None},
+    ]
+    empty_supervisor = {"shift_id": morning.id, "position_id": supervisor.id, "date": str(SUNDAY), "missing": 1}
+    assert body["unfilled_slots"] == [empty_supervisor]
+    for kept in (kept_by_employee, kept_by_date):
+        assert kept.json()["draft_assignments"] == [{"location_id": location.id, **frozen_card}]
+        assert kept.json()["unfilled_slots"] == [empty_supervisor]
+    # Nothing is saved
+    assert db_session.execute(select(Assignment)).scalars().all() == []
+
+
+def test_auto_generate_plans_the_open_cards_again(client, db_session, role_site):
+    """Open cards are only a suggestion to replace, and a placement of the engine carries no hours."""
+    location, supervisor, guard, morning, only_guard, both = role_site
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id, {
+        "assignments": [{
+            "employee_id": both.id, "shift_id": morning.id, "position_id": supervisor.id, "date": str(SUNDAY),
+            "start_time": "08:30", "end_time": "14:00",
+        }],
+        "rows": [{"shift_id": morning.id, "position_id": guard.id}],
+    })
+    app.dependency_overrides.clear()
+
+    body = response.json()
+    assert [(a["employee_id"], a["position_id"], a["start_time"], a["end_time"]) for a in body["draft_assignments"]] == [
+        (both.id, supervisor.id, None, None),
+    ]
+    # The frozen row was empty, so it stays empty
+    assert [(u["position_id"], u["missing"]) for u in body["unfilled_slots"]] == [(guard.id, 1)]
+
+
+def test_auto_generate_with_an_empty_freeze_schedules_everything(client, db_session, role_site):
+    """The web client sends a JSON null when nothing is frozen; a body that freezes nothing is the same."""
+    location, supervisor, guard, morning, only_guard, both = role_site
+    card = {"employee_id": both.id, "shift_id": morning.id, "position_id": guard.id, "date": str(SUNDAY)}
+    login_as(app, admin_user())
+
+    responses = [
+        client.post(
+            f"/api/assignments/auto-generate/{location.id}", params={"start_date": str(SUNDAY)},
+            content="null", headers={"Content-Type": "application/json"},
+        ),
+        _auto_generate(client, location.id, {"assignments": [card]}),
+    ]
+    app.dependency_overrides.clear()
+
+    for response in responses:
+        assert response.status_code == 200
+        body = response.json()
+        assert {(a["employee_id"], a["position_id"]) for a in body["draft_assignments"]} == {
+            (only_guard.id, guard.id), (both.id, supervisor.id),
+        }
+        assert body["unfilled_slots"] == []
+
+
+def test_auto_generate_reports_a_must_work_the_freeze_prevents(client, db_session, role_site):
+    location, supervisor, guard, morning, only_guard, both = role_site
+    db_session.add(WeeklyConstraint(
+        employee_id=only_guard.id, group_id=morning.constraint_group_id, date=SUNDAY, constraint_type=ConstraintType.MUST_WORK,
+    ))
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id, {"assignments": [], "dates": [str(SUNDAY)]})
+    app.dependency_overrides.clear()
+
+    body = response.json()
+    assert body["draft_assignments"] == []
+    assert body["warnings"] == [
+        {"code": "must_work_frozen", "employee_id": only_guard.id, "shift_id": morning.id, "date": str(SUNDAY)},
+    ]
+
+
+def test_auto_generate_rejects_a_board_smart_sync_would_reject(client, db_session, role_site):
+    location, supervisor, guard, morning, only_guard, both = role_site
+    elsewhere = make_location(db_session, "Elsewhere")
+    stranger = make_employee(db_session, elsewhere, [default_position(elsewhere)])
+    db_session.commit()
+    login_as(app, admin_user())
+    card = {"employee_id": both.id, "shift_id": morning.id, "position_id": guard.id, "date": str(SUNDAY)}
+
+    boards = {
+        "an employee of another location": [{**card, "employee_id": stranger.id}],
+        "a date outside the week": [{**card, "date": "2026-11-01"}],
+        "the same card twice": [card, card],
+        "no role": [{k: v for k, v in card.items() if k != "position_id"}],
+    }
+    statuses = {
+        name: _auto_generate(client, location.id, {"assignments": board, "dates": [str(SUNDAY)]}).status_code
+        for name, board in boards.items()
+    }
+    app.dependency_overrides.clear()
+
+    assert statuses == dict.fromkeys(boards, 422)
+
+
+def test_auto_generate_with_a_freeze_out_of_scope_returns_404(client, db_session, role_site):
+    location = role_site[0]
+    login_as(app, scheduler_user([]))
+
+    response = _auto_generate(client, location.id, {"assignments": [], "dates": [str(SUNDAY)]})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 404
 
 
 # ==========================================

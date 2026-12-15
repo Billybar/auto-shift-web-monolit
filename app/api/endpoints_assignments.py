@@ -30,7 +30,7 @@ The logic lives in app/services/assignment_sync_service.py.
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import select
-from typing import List
+from typing import List, Optional
 from datetime import date, timedelta, datetime
 
 from app.api.access import ensure_location_access
@@ -185,6 +185,7 @@ def sync_weekly_assignments(
 def run_auto_shift(
         location_id: int,
         start_date: date,
+        freeze: Optional[schemas.AutoScheduleFreeze] = None,
         db: Session = Depends(get_db),
         # Guard: Admins, Managers, and Schedulers can run optimization
         current_user: models.User = Depends(get_current_scheduler_user)
@@ -194,10 +195,15 @@ def run_auto_shift(
     (nothing is saved). Slots that can't be filled come back in unfilled_slots, and inputs the
     engine had to set aside (employees without roles, impossible MUST_WORK, lowered minimums)
     in warnings.
+    With a body, the frozen parts of the board it carries come back in the draft as sent, and only
+    the rest is scheduled. Returns 422 for a board Smart Sync would reject.
     """
     ensure_location_access(db, current_user, location_id)
 
-    return generate_weekly_schedule(db, location_id, start_date)
+    try:
+        return generate_weekly_schedule(db, location_id, start_date, freeze)
+    except assignment_sync_service.SyncValidationError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
 
 
 @router.post("/check/{location_id}", response_model=schemas.ScheduleCheckResponse, status_code=status.HTTP_200_OK)

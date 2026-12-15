@@ -7,8 +7,8 @@ from ortools.sat.python import cp_model
 
 from app.core.enums import ConstraintType
 from app.engine.constraints_manager import ConstraintManager
-from app.engine.coverage import CoverageModel, EngineAssignment, EngineShortage
-from app.engine.inputs import WeeklyConstraintInput
+from app.engine.coverage import CoverageModel, EngineShortage
+from app.engine.inputs import EngineAssignment, FreezeInput, WeeklyConstraintInput
 from app.engine.weights import resolve_weights
 
 logger = logging.getLogger(__name__)
@@ -48,10 +48,7 @@ def workable_days(
 
 @dataclass(frozen=True)
 class IgnoredMustWork:
-    """
-    A MUST_WORK request dropped because the employee holds no role any of its shifts needs that day.
-    shift_id is the request's first shift.
-    """
+    """A MUST_WORK request the schedule doesn't keep. shift_id is one of the request's shifts."""
     employee_id: int
     shift_id: int
     day_idx: int
@@ -59,7 +56,10 @@ class IgnoredMustWork:
 
 @dataclass(frozen=True)
 class LoweredMinShifts:
-    """An employee's weekly minimum, lowered to the number of days they can actually work."""
+    """
+    An employee's weekly minimum, lowered to the number of days they can actually work, or with a
+    freeze to the shifts they could get around the frozen parts.
+    """
     employee_id: int
     requested: int
     applied: int
@@ -76,7 +76,10 @@ class SolveResult:
     # Why FAILED: 'infeasible' (the hard rules contradict each other) or 'time_limit'
     failure_reason: Optional[str] = None
     skipped_employee_ids: List[int] = field(default_factory=list)
+    # Dropped because the employee holds no role any of the request's shifts needs that day
     ignored_must_work: List[IgnoredMustWork] = field(default_factory=list)
+    # Only with a freeze: requests that couldn't be kept around the frozen parts
+    frozen_must_work: List[IgnoredMustWork] = field(default_factory=list)
     lowered_min_shifts: List[LoweredMinShifts] = field(default_factory=list)
 
 
@@ -87,6 +90,10 @@ class ShiftOptimizer:
     The solve has two phases, so filling the demand always comes first regardless of how large the
     penalties grow: phase 1 minimizes the number of unfilled role slots (S1); phase 2 keeps
     Σshort ≤ S1 and minimizes the penalties, starting from phase 1's solution.
+
+    With a freeze, the frozen parts are fixed and the rest is solved around them. The weekly minimums
+    and must_work marks may then be missed, but only as a last resort: phase 1 minimizes that first,
+    before the unfilled slots. A run with a freeze is never infeasible.
     """
 
     def __init__(
@@ -101,6 +108,7 @@ class ShiftOptimizer:
         num_days: int = 7,
         max_time_seconds: float = 60.0,
         num_workers: int = 8,
+        freeze: Optional[FreezeInput] = None,
     ):
         """
         :param shifts: ShiftDefinitions with valid hours, in any order (the rules read each shift's hours)
@@ -109,6 +117,7 @@ class ShiftOptimizer:
         :param primary_position: employee_id -> their primary role, or None
         :param weekly_constraints: the employees' marks. must_work means one of the mark's shifts;
             prefer_to is a soft wish for one of them
+        :param freeze: the parts of the current board to leave as they are; None when nothing is frozen
         """
         self.employees = [e for e in employees if getattr(e, 'is_active', True)]
         self.shifts = shifts
@@ -120,6 +129,7 @@ class ShiftOptimizer:
         self.num_days = num_days
         self.max_time_seconds = max_time_seconds
         self.num_workers = num_workers
+        self.freeze = freeze
 
     def _eligible(self, employee_id: int, day_idx: int, shift_id: int) -> bool:
         """True when the employee holds a role this shift needs on this day."""
@@ -140,6 +150,7 @@ class ShiftOptimizer:
         staffable = [e for e in self.employees if self.employee_positions.get(e.id)]
         staffable_ids = {e.id for e in staffable}
         skipped = [e.id for e in self.employees if e.id not in staffable_ids]
+        freeze = self.freeze or FreezeInput()
 
         constraints: List[WeeklyConstraintInput] = []
         ignored: List[IgnoredMustWork] = []
@@ -148,7 +159,17 @@ class ShiftOptimizer:
             emp_id, day_idx, shift_ids = c.employee_id, c.day_idx, c.shift_ids
             if emp_id not in staffable_ids or not shift_ids:
                 continue
+            # Frozen cards stay whatever the marks say: one that meets a mark settles it, and a block
+            # covers only the mark's other shifts
+            open_shift_ids = tuple(s for s in shift_ids if (emp_id, day_idx, s) not in freeze.cards)
+            if len(open_shift_ids) < len(shift_ids):
+                if c.type != ConstraintType.CANNOT_WORK or not open_shift_ids:
+                    continue
+                shift_ids = open_shift_ids
+                c = replace(c, shift_ids=shift_ids)
             if c.type == ConstraintType.MUST_WORK:
+                if emp_id in freeze.employee_ids:
+                    continue  # The scheduler fixed this employee's whole week
                 # "Works one of these shifts", over the shifts that need one of the employee's roles
                 eligible = tuple(s for s in shift_ids if self._eligible(emp_id, day_idx, s))
                 if not eligible:
@@ -168,7 +189,8 @@ class ShiftOptimizer:
 
         caps, lowered = {}, []
         shift_ids = [s.id for s in self.shifts]
-        for emp in staffable:
+        # With a freeze the minimum has slack instead, and what was missed is read from the solution
+        for emp in staffable if self.freeze is None else ():
             workable = workable_days(self.demand, self.employee_positions, emp.id, shift_ids, blocked, self.num_days)
             caps[emp.id] = workable
             settings = employee_settings.get(emp.id)
@@ -183,11 +205,11 @@ class ShiftOptimizer:
         }
         coverage = CoverageModel(
             model, shift_vars, staffable_ids, [s.id for s in self.shifts],
-            self.demand, self.employee_positions, self.num_days,
+            self.demand, self.employee_positions, self.num_days, freeze=freeze,
         )
         manager = ConstraintManager(
             model, shift_vars, staffable, self.shifts, self.weights,
-            num_days=self.num_days, min_shift_caps=caps,
+            num_days=self.num_days, min_shift_caps=caps, freeze=self.freeze,
         )
         penalty_terms = manager.apply_all_constraints(employee_settings, employee_states, constraints)
         penalty_terms += coverage.secondary_terms(
@@ -195,14 +217,35 @@ class ShiftOptimizer:
         )
         penalty = sum(penalty_terms)
         total_short = coverage.total_shortage()
+        total_slack = manager.total_slack()
 
         result = SolveResult(
             status='FAILED', skipped_employee_ids=skipped, ignored_must_work=ignored, lowered_min_shifts=lowered
         )
+
+        def read_solution(solver: cp_model.CpSolver) -> None:
+            """Puts the schedule, and what it misses because of a freeze, in the result."""
+            result.assignments, result.unfilled = coverage.extract(solver)
+            if self.freeze is None:
+                return
+            result.lowered_min_shifts = [
+                LoweredMinShifts(emp_id, requested, requested - solver.value(slack))
+                for emp_id, slack in manager.min_shifts_slack.items() if solver.value(slack)
+                for requested in [employee_settings[emp_id].min_shifts_per_week]
+            ]
+            result.frozen_must_work = [
+                IgnoredMustWork(employee_id=c.employee_id, shift_id=c.shift_ids[0], day_idx=c.day_idx)
+                for c, slack in manager.must_work_slack if solver.value(slack)
+            ]
+
         started = time.monotonic()
 
         # --- Phase 1: fill as many role slots as possible ---
-        model.minimize(total_short)
+        if self.freeze is None:
+            model.minimize(total_short)
+        else:
+            # One missed minimum or must_work weighs more than every slot together
+            model.minimize(total_slack * (sum(self.demand.values()) + 1) + total_short)
         phase1 = self._new_solver(self.max_time_seconds / 2)
         status1 = phase1.solve(model)
         if status1 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -210,13 +253,16 @@ class ShiftOptimizer:
             logger.info(f"Phase 1 found no schedule (status {phase1.status_name(status1)})")
             return result
         min_short = int(round(phase1.value(total_short)))
-        result.assignments, result.unfilled = coverage.extract(phase1)
+        min_slack = int(round(phase1.value(total_slack)))
+        read_solution(phase1)
         # Phase 1 doesn't minimize the penalties, so this is only an upper bound for a fallback
         result.penalty = int(round(phase1.value(penalty)))
         result.status = 'FEASIBLE'
 
         # --- Phase 2: best quality without leaving more slots empty ---
         model.add(total_short <= min_short)
+        if self.freeze is not None:
+            model.add(total_slack <= min_slack)
         model.clear_hints()
         for index in range(len(model.proto.variables)):
             var = model.get_int_var_from_proto_index(index)
@@ -229,7 +275,7 @@ class ShiftOptimizer:
             logger.warning(f"Phase 2 found no schedule (status {phase2.status_name(status2)}); using phase 1's")
             return result
 
-        result.assignments, result.unfilled = coverage.extract(phase2)
+        read_solution(phase2)
         result.penalty = int(round(phase2.objective_value))
         both_optimal = status1 == cp_model.OPTIMAL and status2 == cp_model.OPTIMAL
         result.status = 'OPTIMAL' if both_optimal else 'FEASIBLE'

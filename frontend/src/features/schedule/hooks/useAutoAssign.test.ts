@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { generateAutoSchedule } from '@/api/assignments';
 import { notify } from '@/lib/notify';
-import type { AutoScheduleResult, ShiftDayDemand } from '@/types';
+import type { AutoScheduleFreeze, AutoScheduleResult, ShiftDayDemand } from '@/types';
 import type { NameLookups } from './scheduleLabels';
 import { INFEASIBLE_CAUSES, useAutoAssign } from './useAutoAssign';
 
@@ -30,10 +30,12 @@ const engineResult = (overrides: Partial<AutoScheduleResult> = {}): AutoSchedule
     ...overrides,
 });
 
-const renderAutoAssign = (demandMap = DEMAND) => {
+const FREEZE: AutoScheduleFreeze = { assignments: DRAFT, rows: [], dates: [SUN], employee_ids: [] };
+
+const renderAutoAssign = (demandMap = DEMAND, freeze?: AutoScheduleFreeze) => {
     const onDraft = vi.fn();
     const hook = renderHook(
-        ({ startDate }) => useAutoAssign({ locationId: 5, startDate, demandMap, names: NAMES, onDraft }),
+        ({ startDate }) => useAutoAssign({ locationId: 5, startDate, demandMap, names: NAMES, freeze, onDraft }),
         { initialProps: { startDate: SUN } },
     );
     return { ...hook, onDraft };
@@ -53,7 +55,7 @@ describe('useAutoAssign', () => {
         const { result, onDraft } = renderAutoAssign();
         await act(() => result.current.run());
 
-        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN);
+        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, undefined);
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
         expect(result.current.issue).toBeNull();
         expect(notify.success).toHaveBeenCalledWith('נמצא שיבוץ אופטימלי', expect.stringContaining('4'));
@@ -72,6 +74,33 @@ describe('useAutoAssign', () => {
         expect(result.current.issue?.items).toHaveLength(2);
         expect(result.current.issue?.items?.[0]).toContain('shift 1 · role 3: חסרים 1');
         expect(result.current.issue?.items?.[1]).toBe('emp 8: אין תפקיד פעיל, ולכן לא שובץ');
+    });
+
+    it('sends what is frozen, and says what it cost', async () => {
+        vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({
+            warnings: [
+                { code: 'must_work_frozen', employee_id: 8, shift_id: 1, date: SUN },
+                { code: 'min_shifts_lowered', employee_id: 9, requested: 4, applied: 2 },
+            ],
+        }));
+        const { result, onDraft } = renderAutoAssign(DEMAND, FREEZE);
+        await act(() => result.current.run());
+
+        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, FREEZE);
+        expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
+        expect(result.current.issue).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם עם הערות' });
+        expect(result.current.issue?.items?.[0]).toMatch(/^emp 8: אילוץ "חייב" .*shift 1.* לא התקיים, בגלל החלקים המוקפאים$/);
+        expect(result.current.issue?.items?.[1]).toBe('emp 9: מינימום המשמרות הורד מ-4 ל-2, כי אין לו מספיק ימים זמינים מחוץ לחלקים המוקפאים');
+    });
+
+    it("doesn't blame a freeze when nothing is frozen", async () => {
+        vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({
+            warnings: [{ code: 'min_shifts_lowered', employee_id: 9, requested: 4, applied: 2 }],
+        }));
+        const { result } = renderAutoAssign();
+        await act(() => result.current.run());
+
+        expect(result.current.issue?.items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי אין לו מספיק ימים זמינים']);
     });
 
     it('keeps the board and explains an infeasible week', async () => {
