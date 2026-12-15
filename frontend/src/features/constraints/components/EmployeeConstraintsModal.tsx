@@ -26,6 +26,12 @@ export default function EmployeeConstraintsModal({
 }: EmployeeConstraintsModalProps) {
     const employeeName = `${employee.user?.first_name ?? ''} ${employee.user?.last_name ?? ''}`.trim();
 
+    // Saving either board (the week or the defaults) closes the popup
+    const handleSaved = () => {
+        onSaved?.();
+        onClose();
+    };
+
     return (
         <Dialog open>
             <DialogContent
@@ -37,15 +43,16 @@ export default function EmployeeConstraintsModal({
             >
                 {/* The board shows the name itself; the title is for screen readers */}
                 <DialogTitle className="sr-only">{`האילוצים של ${employeeName}`}</DialogTitle>
-                <div className="flex-1 overflow-y-auto p-5">
+                {/* p-4 like the page's main: the board's sticky header and save bar cover exactly that padding */}
+                <div className="flex-1 overflow-y-auto p-4">
                     <WeeklyConstraintsBoard
                         employeeId={employee.id}
                         employeeName={employeeName}
                         isManager={isManager}
                         weekStart={weekStart}
                         onCancel={onClose}
-                        onSaveSuccess={() => { onSaved?.(); onClose(); }}
-                        onDefaultsSaveSuccess={onSaved}
+                        onSaveSuccess={handleSaved}
+                        onDefaultsSaveSuccess={handleSaved}
                     />
                 </div>
             </DialogContent>

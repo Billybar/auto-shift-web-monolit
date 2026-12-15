@@ -203,8 +203,9 @@ export default function WeeklyConstraintsBoard({
                 </div>
             )}
 
-            {/* Bottom Actions Section - sticks to the bottom of the nearest scroller (page main / modal body) */}
-            <div className="sticky bottom-0 z-20 bg-white flex justify-end gap-3 pt-3 pb-1 border-t border-slate-200">
+            {/* Bottom Actions Section - sticks to the bottom of the nearest scroller (page main / modal body).
+                The white shadow hides rows in that scroller's 16px padding, below the bar */}
+            <div className="sticky bottom-0 z-20 bg-white flex justify-end gap-3 pt-3 pb-1 border-t border-slate-200 shadow-[0_16px_0_0_white]">
                 {onCancel && (
                     <Button variant="secondary" onClick={onCancel} disabled={isSubmitting} className="px-5">
                         <XCircle size={18} />

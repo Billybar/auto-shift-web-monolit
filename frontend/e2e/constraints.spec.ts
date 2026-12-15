@@ -48,4 +48,26 @@ test.describe("the employee's constraints", () => {
         await expect(rows.locator('td:nth-child(2) button', { hasText: 'X לא יכול' })).toHaveCount(1);
         await expect(rows.locator('td:nth-child(4) button', { hasText: '♥ מעדיף' })).toHaveCount(1);
     });
+
+    // Wide: the page scrolls around the grid. Narrow: the grid scrolls by itself
+    for (const { scroller, ...viewport } of [
+        { width: 1280, height: 420, scroller: 'main' },
+        { width: 600, height: 300, scroller: 'div:has(> table)' },
+    ]) {
+        test(`the days row stays in view while scrolling (${viewport.width}px wide)`, async ({ managerPage: page }) => {
+            await page.setViewportSize(viewport);
+            const header = page.locator('thead');
+            const firstRow = page.locator('tbody tr').first();
+
+            await header.scrollIntoViewIfNeeded();
+            await page.locator(scroller).evaluate((element) => { element.scrollTop = element.scrollHeight; });
+
+            // The first row went under the header, which is still on screen
+            // (a narrow screen cuts about a quarter of the header's width, hence the ratio)
+            await expect(header).toBeInViewport({ ratio: 0.7 });
+            const headerBox = (await header.boundingBox())!;
+            const rowBox = (await firstRow.boundingBox())!;
+            expect(rowBox.y).toBeLessThan(headerBox.y + headerBox.height - 1);
+        });
+    }
 });

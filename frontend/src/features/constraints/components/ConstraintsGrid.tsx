@@ -40,16 +40,19 @@ export default function ConstraintsGrid({
     const isOverlayLoading = isLoading || isLoadingShifts;
 
     return (
-        /* Natural height so rows never collapse; scrolls horizontally on narrow screens */
-        <div className="overflow-x-auto border border-slate-300 rounded-xl mb-4 shadow-sm relative">
+        /* The days row stays in view while the rows scroll. On wide screens the grid has its natural height and
+           the parent (page main / modal body) scrolls: overflow-clip, unlike auto or hidden, lets the header
+           stick to that parent. Narrow screens also scroll sideways, so there the grid scrolls by itself */
+        <div className="max-h-[70vh] overflow-auto lg:max-h-none lg:overflow-clip border border-slate-300 rounded-xl mb-4 shadow-sm relative">
             {isOverlayLoading && (
-                <div className="absolute inset-0 bg-white/70 flex justify-center items-center z-10 backdrop-blur-sm">
+                <div className="absolute inset-0 bg-white/70 flex justify-center items-center z-20 backdrop-blur-sm">
                     <Spinner size="md" />
                 </div>
             )}
 
             <table className="w-full text-center table-fixed border-collapse min-w-[700px]">
-                <thead className="bg-slate-800 text-white">
+                {/* The white shadow hides rows in the parent's 16px padding, above the stuck header (a bit taller, for the borders) */}
+                <thead className="sticky top-0 z-10 bg-slate-800 text-white shadow-[0_-20px_0_0_white]">
                     <tr>
                         <th className="w-24 p-3 border border-slate-700 font-semibold">משמרת</th>
                         {columns.map((column) => (
