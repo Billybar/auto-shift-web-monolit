@@ -125,18 +125,26 @@ function ActionButtons({
                 onClick={onTuneWeights}
                 disabled={!canTuneWeights}
                 title={canTuneWeights ? undefined : 'משקלים לא נטענו'}
-                variant="outline"
+                className="bg-slate-500 text-white hover:bg-slate-600 focus-visible:ring-slate-400"
             >
                 <Settings size={18} />
                 כיוונון השיבוץ
             </Button>
 
-            <Button onClick={onOpenRules} variant="outline" title="כללים קשיחים של האתר, כמו בהגדרות האתר">
+            <Button
+                onClick={onOpenRules}
+                title="כללים קשיחים של האתר, כמו בהגדרות האתר"
+                className="bg-slate-500 text-white hover:bg-slate-600 focus-visible:ring-slate-400"
+            >
                 <ListChecks size={18} />
                 כללי שיבוץ
             </Button>
 
-            <Button onClick={onAutoAssign} loading={isGenerating}>
+            <Button
+                onClick={onAutoAssign}
+                loading={isGenerating}
+                className="bg-blue-500 hover:bg-blue-600 focus-visible:ring-blue-400"
+            >
                 {!isGenerating && <Play size={18} />}
                 {isGenerating ? 'מריץ מנוע...' : 'שיבוץ אוטומטי'}
             </Button>
@@ -146,7 +154,7 @@ function ActionButtons({
                 onClick={onCheck}
                 loading={isChecking}
                 disabled={isSaving || isGenerating}
-                variant="outline"
+                className="bg-orange-400 text-white hover:bg-orange-500 focus-visible:ring-orange-300"
             >
                 {!isChecking && <ShieldCheck size={18} />}
                 {isChecking ? 'בודק...' : 'בדיקת סידור'}
@@ -189,7 +197,7 @@ function ActionButtons({
                     onClick={yalamExport.onExport}
                     disabled={!!yalamExport.disabledReason || isSaving || isGenerating}
                     title={yalamExport.disabledReason ?? undefined}
-                    variant="outline"
+                    className="bg-cyan-600 text-white hover:bg-cyan-700 focus-visible:ring-cyan-500"
                 >
                     <Upload size={18} />
                     ייצוא ל-Yalam
