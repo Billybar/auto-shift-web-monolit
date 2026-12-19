@@ -37,6 +37,14 @@ class SoftPreference(str, enum.Enum):
     PREFER_NOT = "prefer_not"
     AVOID = "avoid"
 
+# Whether an employee may work 2 shifts in one work day (e.g. a morning and that night), still
+# MIN_REST apart: not at all (the default), with the location's rest_gap fine for a short rest
+# between them, or with no fine
+class DoubleShiftPreference(str, enum.Enum):
+    NOT_ALLOWED = "not_allowed"
+    NORMAL = "normal"
+    DONT_CARE = "dont_care"
+
 # Define allowed external sources
 class ConstraintSource(str, enum.Enum):
     YALAM = "yalam"

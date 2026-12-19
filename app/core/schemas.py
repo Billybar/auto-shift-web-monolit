@@ -4,7 +4,9 @@ from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator, mo
 from typing import Annotated, Any, List, Literal, Optional, Union
 from datetime import date, datetime
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR
-from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, ShiftDivider, SoftPreference
+from app.core.enums import (
+    ConstraintSource, ConstraintType, DoubleShiftPreference, RoleEnum, ShiftCategory, ShiftDivider, SoftPreference,
+)
 from app.core.shift_timing import normalize_clock
 
 
@@ -92,14 +94,16 @@ class EmployeeSettingsUpdate(BaseModel):
     two_rest_gaps_pref: Optional[SoftPreference] = None
     two_consecutive_nights_pref: Optional[SoftPreference] = None
     consecutive_nights_pref: Optional[SoftPreference] = None
+    double_shift_pref: Optional[DoubleShiftPreference] = None
     # The employee's comment (stored on Employee): leave it out to keep it, null clears it
     notes: Optional[str] = None
 
     @field_validator(
         'rest_gap_pref', 'two_rest_gaps_pref', 'two_consecutive_nights_pref', 'consecutive_nights_pref',
+        'double_shift_pref',
     )
     @classmethod
-    def preference_not_null(cls, value: Optional[SoftPreference]) -> SoftPreference:
+    def preference_not_null(cls, value):
         """Leave a level out to keep it; an explicit null is rejected (the columns are non-null)."""
         if value is None:
             raise ValueError("send a level, or leave the field out")
@@ -120,6 +124,7 @@ class EmployeeSettingsResponse(BaseModel):
     two_rest_gaps_pref: SoftPreference
     two_consecutive_nights_pref: SoftPreference
     consecutive_nights_pref: SoftPreference
+    double_shift_pref: DoubleShiftPreference
     model_config = ConfigDict(from_attributes=True)
 
 # =======================

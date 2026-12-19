@@ -113,6 +113,9 @@ export interface EmployeeUpdate {
 // How much an employee minds a soft penalty; scales the location's weight for them (SoftPreference in app/core/enums.py)
 export type SoftPreference = 'dont_care' | 'normal' | 'prefer_not' | 'avoid';
 
+// Whether an employee may work 2 shifts in one work day, e.g. morning + night (DoubleShiftPreference in app/core/enums.py)
+export type DoubleShiftPreference = 'not_allowed' | 'normal' | 'dont_care';
+
 export interface EmployeeSettings {
     id: number;
     min_shifts_per_week: number;
@@ -127,6 +130,7 @@ export interface EmployeeSettings {
     two_rest_gaps_pref: SoftPreference;
     two_consecutive_nights_pref: SoftPreference;
     consecutive_nights_pref: SoftPreference;
+    double_shift_pref: DoubleShiftPreference;
 }
 
 export interface EmployeeSettingsUpdate {
@@ -142,6 +146,7 @@ export interface EmployeeSettingsUpdate {
     two_rest_gaps_pref?: SoftPreference;
     two_consecutive_nights_pref?: SoftPreference;
     consecutive_nights_pref?: SoftPreference;
+    double_shift_pref?: DoubleShiftPreference;
 }
 
 // --------------------------------

@@ -120,6 +120,40 @@ def test_rest_rules_of_no_shifts():
     assert shift_timing.rest_rules([]) == shift_timing.RestRules()
 
 
+def _same_day_rules(*shifts):
+    rules = shift_timing.rest_rules(shift_timing.build_timings(shifts).values())
+    return set(rules.same_day_hard), set(rules.same_day_soft)
+
+
+def test_same_day_rules_eight_hour_shifts():
+    """Morning then night is 8 hours (short); morning-evening and evening-night touch (forbidden)."""
+    hard, soft = _same_day_rules(shift(1, "06:00", "14:00"), shift(2, "14:00", "22:00"), shift(3, "22:00", "06:00"))
+
+    assert hard == {(1, 2, 0), (2, 3, 0)}
+    assert soft == {(1, 3, 0)}
+
+
+def test_same_day_rules_list_each_pair_once_earlier_first():
+    """The 00:00 shift is the night after its day, so it comes after the morning."""
+    hard, soft = _same_day_rules(shift(1, "00:00", "08:00"), shift(2, "07:00", "15:00"))
+
+    assert hard == set()
+    assert soft == {(2, 1, 0)}
+
+
+def test_same_day_rules_under_min_rest_and_overlaps_are_hard():
+    """07-15 then 22:00 is 7 hours; two shifts with the same start overlap."""
+    hard, soft = _same_day_rules(shift(1, "07:00", "15:00"), shift(2, "22:00", "06:00"), shift(3, "07:00", "15:00"))
+
+    assert hard == {(1, 2, 0), (1, 3, 0), (3, 2, 0)}
+    assert soft == set()
+
+
+def test_same_day_rules_of_far_apart_shifts_are_empty():
+    """10 hours or more between them: neither list."""
+    assert _same_day_rules(shift(1, "04:00", "08:00"), shift(2, "18:00", "22:00")) == (set(), set())
+
+
 def test_display_key_follows_the_work_day():
     shifts = [
         shift(1, "00:00", "08:00"),

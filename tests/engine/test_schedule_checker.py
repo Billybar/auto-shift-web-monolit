@@ -1,5 +1,5 @@
 from app.core import shift_timing
-from app.core.enums import ConstraintType
+from app.core.enums import ConstraintType, DoubleShiftPreference
 from app.core.models import Employee, EmployeeSettings, LocationWeights
 from app.engine.employee_history import EmployeeHistoricalState
 from app.engine.schedule_checker import Placement, check_schedule
@@ -58,6 +58,52 @@ def test_two_shifts_on_one_work_day():
     assert codes(result.violations) == ["two_shifts_same_day"]
     assert set(result.violations[0].cells) == {(MORNING, 2), (NIGHT, 2)}
     assert result.violations[0].day_idx == 2
+
+
+def _double(employee_id=1, pref=DoubleShiftPreference.DONT_CARE):
+    return {employee_id: EmployeeSettings(
+        employee_id=employee_id, min_shifts_per_week=0, max_shifts_per_week=7, double_shift_pref=pref,
+    )}
+
+
+def test_allowed_employee_may_work_morning_and_night():
+    """07-15 and 23-07: 8 hours apart, and the employee allows 2 shifts a day."""
+    for pref in (DoubleShiftPreference.NORMAL, DoubleShiftPreference.DONT_CARE):
+        result = check([at(MORNING, 2), at(NIGHT, 2)], settings=_double(pref=pref))
+
+        assert result.violations == []
+
+
+def test_not_allowed_employee_still_gets_two_shifts_same_day():
+    result = check([at(MORNING, 2), at(NIGHT, 2)], settings=_double(pref=DoubleShiftPreference.NOT_ALLOWED))
+
+    assert codes(result.violations) == ["two_shifts_same_day"]
+
+
+def test_allowed_employee_with_three_shifts_in_a_day():
+    result = check([at(MORNING, 2), at(EVENING, 2), at(NIGHT, 2)], settings=_double())
+
+    assert "two_shifts_same_day" in codes(result.violations)
+    assert set(next(i for i in result.violations if i.code == "two_shifts_same_day").cells) == {
+        (MORNING, 2), (EVENING, 2), (NIGHT, 2),
+    }
+
+
+def test_allowed_employee_same_day_rest_under_min_rest():
+    """Morning then evening touch: 0 hours of rest."""
+    result = check([at(MORNING, 2), at(EVENING, 2)], settings=_double())
+
+    assert codes(result.violations) == ["short_rest"]
+    assert result.violations[0].cells == ((MORNING, 2), (EVENING, 2))
+    assert result.violations[0].rest_minutes == 0
+
+
+def test_allowed_employee_same_day_rest_uses_the_rows_hours():
+    """The morning edited to end at 16:00 leaves 7 hours before the 23:00 night."""
+    result = check([at(MORNING, 2, end_time="16:00"), at(NIGHT, 2)], settings=_double())
+
+    assert codes(result.violations) == ["short_rest"]
+    assert result.violations[0].rest_minutes == 7 * 60
 
 
 def test_night_then_next_morning_is_short_rest():

@@ -2,7 +2,7 @@ from collections import Counter
 
 from app.core import shift_timing
 from app.core.constants import PERSONAL_WEIGHTS
-from app.core.enums import ConstraintType, ShiftCategory
+from app.core.enums import ConstraintType, DoubleShiftPreference, ShiftCategory
 from app.engine.employee_history import EmployeeHistoricalState
 from app.engine.inputs import FreezeInput, WeeklyConstraintInput
 from app.engine.weights import personal_weight, resolve_weights
@@ -51,6 +51,8 @@ class ConstraintManager:
         # What a run with a freeze falls short of; the solver keeps them as low as possible
         self.min_shifts_slack: Dict[int, object] = {}
         self.must_work_slack: List[Tuple[WeeklyConstraintInput, object]] = []
+        # Employees allowed 2 shifts in one work day (set from their settings in apply_all_constraints)
+        self.double_ok: Dict[int, DoubleShiftPreference] = {}
         self.timings = shift_timing.build_timings(shifts)
         self.rest = shift_timing.rest_rules(self.timings.values())
         self.shifts_by_category: Dict[ShiftCategory, List[int]] = {category: [] for category in ShiftCategory}
@@ -69,6 +71,11 @@ class ConstraintManager:
         :param employee_states: Dictionary mapping employee_id to its dynamic state (last week history).
         :param weekly_constraints: the employees' marks on the constraints board
         """
+        self.double_ok = {}
+        for emp in self.employees:
+            pref = getattr(employee_settings.get(emp.id), 'double_shift_pref', None)
+            if pref is not None and pref != DoubleShiftPreference.NOT_ALLOWED:
+                self.double_ok[emp.id] = DoubleShiftPreference(pref)
         self._add_hard_constraints(employee_settings, employee_states, weekly_constraints)
         return self._get_objective_terms(employee_settings, employee_states, weekly_constraints)
 
@@ -77,8 +84,11 @@ class ConstraintManager:
         return sum(self.min_shifts_slack.values()) + sum(slack for _, slack in self.must_work_slack)
 
     def _daily_limit(self, emp_id: int, d: int) -> int:
-        """One shift a day, or the frozen cards of that day when there are more."""
-        return max(1, self.frozen_per_day[(emp_id, d)])
+        """
+        One shift a day (2 for an employee whose double_shift_pref allows it), or the frozen cards
+        of that day when there are more.
+        """
+        return max(2 if emp_id in self.double_ok else 1, self.frozen_per_day[(emp_id, d)])
 
     def _most_shifts(self, emp_id: int) -> int:
         """The most shifts the daily limits allow in the week (num_days without a freeze)."""
@@ -128,17 +138,19 @@ class ConstraintManager:
                     short.append((d, shift_id, rest))
         return short
 
-    def _short_rest_chains(self, d: int, shift_id: int, steps: int) -> List[List[Tuple[int, int]]]:
+    def _short_rest_chains(
+        self, d: int, shift_id: int, steps: int, soft_pairs: List[Tuple[int, int, int]],
+    ) -> List[List[Tuple[int, int]]]:
         """
         Every chain of (day_idx, shift_id) that starts at (d, shift_id) and goes on through `steps`
-        short rests in a row (self.rest.soft), staying inside the week.
+        short rests in a row (soft_pairs; a day_offset of 0 stays on the same day), inside the week.
         """
         chains = [[(d, shift_id)]]
         for _ in range(steps):
             chains = [
                 chain + [(chain[-1][0] + offset, second)]
                 for chain in chains
-                for first, second, offset in self.rest.soft
+                for first, second, offset in soft_pairs
                 if first == chain[-1][1] and chain[-1][0] + offset < self.num_days
             ]
         return chains
@@ -148,17 +160,19 @@ class ConstraintManager:
         The shift-variable lists that make 2 short rests in a row: every 3-shift chain inside the
         week, and every pair that starts with the rest after the employee's last shift of last week
         (paired with the short rest before it, state.trailing_short_rests, or the next one this week).
+        For an employee allowed 2 shifts a day, a short rest between them is a link too.
         """
+        soft_pairs = self.rest.soft + self.rest.same_day_soft if emp_id in self.double_ok else self.rest.soft
         chains = [
             chain
             for d in range(self.num_days)
             for shift_id in self.timings
-            for chain in self._short_rest_chains(d, shift_id, 2)
+            for chain in self._short_rest_chains(d, shift_id, 2, soft_pairs)
         ]
         for d, shift_id, rest in self._rest_after_last_week(state):
             if rest < shift_timing.MIN_REST:
                 continue  # blocked in the hard rules
-            chains.extend(self._short_rest_chains(d, shift_id, 1))
+            chains.extend(self._short_rest_chains(d, shift_id, 1, soft_pairs))
             if state.trailing_short_rests:
                 chains.append([(d, shift_id)])
         return [[self.shift_vars[(emp_id, day, s)] for day, s in chain] for chain in chains]
@@ -166,7 +180,7 @@ class ConstraintManager:
     def _add_hard_constraints(self, employee_settings, employee_states, weekly_constraints):
         # 1. Demand coverage lives in CoverageModel (per role, with reported shortages)
 
-        # 2. Daily Limit: One shift per day per employee
+        # 2. Daily Limit: One shift per day per employee (2 when their double_shift_pref allows it)
         for emp in self.employees:
             for d in range(self.num_days):
                 self.model.Add(
@@ -219,6 +233,17 @@ class ConstraintManager:
                     self.model.Add(
                         self.shift_vars[(emp.id, d, first)] + self.shift_vars[(emp.id, d + offset, second)] <= 1
                     )
+
+            # 5a. The same for 2 shifts on one work day, for an employee allowed them (the daily limit
+            # keeps everyone else to one)
+            if emp.id in self.double_ok:
+                for first, second, _ in self.rest.same_day_hard:
+                    for d in range(self.num_days):
+                        if {(emp.id, d, first), (emp.id, d, second)} <= self.freeze.cards.keys():
+                            continue  # Both stay as they are
+                        self.model.Add(
+                            self.shift_vars[(emp.id, d, first)] + self.shift_vars[(emp.id, d, second)] <= 1
+                        )
 
             # 5b. The same across the week boundary, from the end of the employee's last shift last week
             for d, shift_id, rest in self._rest_after_last_week(employee_states.get(emp.id)):
@@ -298,6 +323,17 @@ class ConstraintManager:
                     if rest >= shift_timing.MIN_REST:
                         objective_terms.append(self.shift_vars[(emp.id, d, shift_id)] * rest_w)
 
+            # 1a. A short rest between 2 shifts of one work day: the location's rest_gap as is at 'normal'
+            # (not scaled by rest_gap_pref), nothing at 'dont_care'
+            if self.double_ok.get(emp.id) == DoubleShiftPreference.NORMAL and w['REST_GAP'] > 0:
+                for first, second, _ in self.rest.same_day_soft:
+                    for d in range(self.num_days):
+                        short_rest = self._all_of(
+                            [self.shift_vars[(emp.id, d, first)], self.shift_vars[(emp.id, d, second)]],
+                            f'same_day_rest_e{emp.id}_d{d}_s{first}_s{second}',
+                        )
+                        objective_terms.append(short_rest * w['REST_GAP'])
+
             # 1b. 2 short rests in a row (e.g. night, evening, then morning): a penalty per pair (TWO_REST_GAPS),
             # on top of the rest_gap for each. Includes pairs that start last week
             if rest_pair_w > 0:
@@ -370,12 +406,19 @@ class ConstraintManager:
                         objective_terms.append(is_three_nights * triple_w)
 
         # 5. Preferred rows: a penalty when the employee doesn't get one of the row's shifts that day
-        # (the daily limit keeps the sum at 0 or 1; the solver drops wishes a frozen card already meets)
-        for constraint in weekly_constraints or []:
+        # (the daily limit keeps the sum at 0 or 1; the solver drops wishes a frozen card already meets).
+        # When 2 a day are allowed, getting 2 of the row's shifts counts once
+        for index, constraint in enumerate(weekly_constraints or []):
             if constraint.type != ConstraintType.PREFER_TO:
                 continue
             variables = self._mark_variables(constraint)
-            if variables:
+            if not variables:
+                continue
+            if len(variables) > 1 and self._daily_limit(constraint.employee_id, constraint.day_idx) > 1:
+                got = self.model.NewBoolVar(f'prefer_to_{index}')
+                self.model.AddMaxEquality(got, variables)
+                objective_terms.append((1 - got) * w['PREFER_TO'])
+            else:
                 objective_terms.append((1 - sum(variables)) * w['PREFER_TO'])
 
         return objective_terms

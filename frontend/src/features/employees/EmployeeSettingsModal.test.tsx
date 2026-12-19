@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Employee } from '@/types';
 import { updateEmployeeSettings } from '@/api/employees';
@@ -79,6 +79,30 @@ describe('EmployeeSettingsModal', () => {
         expect(saveSettings).toHaveBeenCalledWith(7, expect.objectContaining({
             notes: 'רק בקרים', max_shifts_per_week: 6,
         }));
+    });
+
+    it('starts "morning + night on the same day" at not allowed, with the rest hint', () => {
+        renderModal();
+
+        const double = screen.getByLabelText('בוקר + לילה באותו יום');
+        expect(double).toHaveValue('not_allowed');
+        expect(double).toHaveAccessibleDescription('מינימום 7:45 שעות מנוחה בין המשמרות');
+        expect(within(double).getAllByRole('option').map(option => option.textContent)).toEqual([
+            'לא ניתן', 'ניתן', 'לא אכפת לו',
+        ]);
+    });
+
+    it('shows the saved "morning + night" level and saves a change', async () => {
+        saveSettings.mockResolvedValue({});
+        renderModal({ ...employee, settings: { double_shift_pref: 'normal' } } as unknown as Employee);
+
+        const double = screen.getByLabelText('בוקר + לילה באותו יום');
+        expect(double).toHaveValue('normal');
+
+        await userEvent.selectOptions(double, 'dont_care');
+        await userEvent.click(screen.getByRole('button', { name: 'שמור שינויים' }));
+
+        expect(saveSettings).toHaveBeenCalledWith(7, expect.objectContaining({ double_shift_pref: 'dont_care' }));
     });
 
     it('closes on Cancel', async () => {

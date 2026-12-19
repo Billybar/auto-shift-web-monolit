@@ -1,6 +1,6 @@
 // src/features/employees/hooks/useEmployeeSettingsForm.ts
 import { useState } from 'react';
-import type { Employee, EmployeeSettings, EmployeeSettingsUpdate, SoftPreference } from '@/types';
+import type { DoubleShiftPreference, Employee, EmployeeSettings, EmployeeSettingsUpdate, SoftPreference } from '@/types';
 
 // Every field has a value in the form: empty limits from the DB are shown (and saved) with the defaults below.
 // The comment isn't a shift setting: each modal keeps it in its own state.
@@ -11,7 +11,7 @@ export type PreferenceField =
     | 'two_rest_gaps_pref'
     | 'two_consecutive_nights_pref'
     | 'consecutive_nights_pref';
-export type LimitField = Exclude<EmployeeSettingsField, PreferenceField>;
+export type LimitField = Exclude<EmployeeSettingsField, PreferenceField | 'double_shift_pref'>;
 
 const DEFAULT_SETTINGS: EmployeeSettingsFormValues = {
     min_shifts_per_week: 0,
@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS: EmployeeSettingsFormValues = {
     two_rest_gaps_pref: 'normal',
     two_consecutive_nights_pref: 'normal',
     consecutive_nights_pref: 'normal',
+    double_shift_pref: 'not_allowed',
 };
 
 export const SETTINGS_TITLE = 'הגדרת משמרות עובד';
@@ -51,11 +52,23 @@ export const PREFERENCE_ROWS: { label: string; key: PreferenceField }[] = [
 
 // In order from "doesn't mind" to "really minds"; the multipliers are in SOFT_PREFERENCE_MULTIPLIER (backend)
 export const SOFT_PREFERENCE_OPTIONS: { value: SoftPreference; label: string }[] = [
-    { value: 'dont_care', label: 'לא אכפת לי' },
+    { value: 'dont_care', label: 'לא אכפת לו' },
     { value: 'normal', label: 'רגיל' },
     { value: 'prefer_not', label: 'מעדיף שלא' },
     { value: 'avoid', label: 'ממש מעדיף שלא' },
 ];
+
+// 2 shifts in one work day (e.g. morning + night), still at least 7:45 apart. A separate scale:
+// 'normal' pays the site's short-rest weight, 'dont_care' nothing, and 'not_allowed' keeps one shift a day
+export const DOUBLE_SHIFT_ROW = { label: 'בוקר + לילה באותו יום', key: 'double_shift_pref' } as const;
+
+export const DOUBLE_SHIFT_OPTIONS: { value: DoubleShiftPreference; label: string }[] = [
+    { value: 'not_allowed', label: 'לא ניתן' },
+    { value: 'normal', label: 'ניתן' },
+    { value: 'dont_care', label: 'לא אכפת לו' },
+];
+
+export const DOUBLE_SHIFT_HINT = 'מינימום 7:45 שעות מנוחה בין המשמרות';
 
 // The saved values of the form's fields, over the defaults (an empty limit keeps its default)
 const toFormValues = (settings?: EmployeeSettings | null): EmployeeSettingsFormValues => {

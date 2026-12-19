@@ -57,13 +57,19 @@ class ShiftTiming:
 class RestRules:
     """
     (first_shift_id, second_shift_id, day_offset): working `first` on day d and `second` on day
-    d + day_offset leaves too little rest between them. Pairs on the same day are not listed,
-    since an employee works at most one shift a day.
+    d + day_offset leaves too little rest between them.
+
+    hard / soft hold pairs on different days. Pairs on the same work day (day_offset 0, `first`
+    starting before `second`) are kept apart in same_day_hard / same_day_soft, since only an
+    employee allowed 2 shifts a day (EmployeeSettings.double_shift_pref) can work both.
     """
     # Less than MIN_REST, overlaps included
     hard: List[Tuple[int, int, int]] = field(default_factory=list)
     # At least MIN_REST, less than SHORT_REST
     soft: List[Tuple[int, int, int]] = field(default_factory=list)
+    # The same, for 2 shifts on the same work day
+    same_day_hard: List[Tuple[int, int, int]] = field(default_factory=list)
+    same_day_soft: List[Tuple[int, int, int]] = field(default_factory=list)
 
 
 def parse_clock(value: Any) -> int:
@@ -156,12 +162,28 @@ def build_timings(shifts: Iterable[Any]) -> Dict[int, ShiftTiming]:
 
 
 def rest_rules(timings: Iterable[ShiftTiming]) -> RestRules:
-    """Every pair of shifts on different days with less than SHORT_REST between them."""
+    """
+    Every pair of shifts with less than SHORT_REST between them: on different days, and on the
+    same work day (the earlier-starting shift first; shifts with the same start always overlap).
+    """
     timings = list(timings)
     hard: List[Tuple[int, int, int]] = []
     soft: List[Tuple[int, int, int]] = []
+    same_day_hard: List[Tuple[int, int, int]] = []
+    same_day_soft: List[Tuple[int, int, int]] = []
     if not timings:
         return RestRules()
+    for first in timings:
+        for second in timings:
+            if first.shift_id == second.shift_id:
+                continue
+            if (first.start, first.shift_id) > (second.start, second.shift_id):
+                continue  # Each pair once, the earlier one first
+            rest = second.start - first.end
+            if rest < MIN_REST:
+                same_day_hard.append((first.shift_id, second.shift_id, 0))
+            elif rest < SHORT_REST:
+                same_day_soft.append((first.shift_id, second.shift_id, 0))
     earliest_start = min(t.start for t in timings)
     latest_end = max(t.end for t in timings)
     day_offset = 1
@@ -175,7 +197,7 @@ def rest_rules(timings: Iterable[ShiftTiming]) -> RestRules:
                 elif rest < SHORT_REST:
                     soft.append((first.shift_id, second.shift_id, day_offset))
         day_offset += 1
-    return RestRules(hard=hard, soft=soft)
+    return RestRules(hard=hard, soft=soft, same_day_hard=same_day_hard, same_day_soft=same_day_soft)
 
 
 def display_key(shift: Any) -> Tuple[int, int]:

@@ -9,7 +9,9 @@ from typing import Any, List, Optional
 from app.core import shift_timing
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR, MAX_SCHEDULE_COPIES
 from app.core.database import Base
-from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, SoftPreference
+from app.core.enums import (
+    ConstraintSource, ConstraintType, DoubleShiftPreference, RoleEnum, ShiftCategory, SoftPreference,
+)
 
 
 # ==========================================
@@ -331,6 +333,9 @@ class Employee(Base):
 
 # One PG enum type shared by the preference columns, storing the lowercase values
 _SOFT_PREFERENCE_TYPE = Enum(SoftPreference, name="softpreference", values_callable=lambda obj: [e.value for e in obj])
+_DOUBLE_SHIFT_PREFERENCE_TYPE = Enum(
+    DoubleShiftPreference, name="doubleshiftpreference", values_callable=lambda obj: [e.value for e in obj],
+)
 
 
 class EmployeeSettings(Base):
@@ -366,6 +371,11 @@ class EmployeeSettings(Base):
     )
     consecutive_nights_pref: Mapped[SoftPreference] = mapped_column(
         _SOFT_PREFERENCE_TYPE, default=SoftPreference.NORMAL, server_default=SoftPreference.NORMAL.value,
+    )
+    # Whether the employee may work 2 shifts in one work day (e.g. morning + night)
+    double_shift_pref: Mapped[DoubleShiftPreference] = mapped_column(
+        _DOUBLE_SHIFT_PREFERENCE_TYPE, default=DoubleShiftPreference.NOT_ALLOWED,
+        server_default=DoubleShiftPreference.NOT_ALLOWED.value, nullable=False,
     )
 
     employee: Mapped["Employee"] = relationship("Employee", back_populates="settings")

@@ -137,6 +137,42 @@ def test_employee_settings_rejects_bad_preference(client, db_session):
     assert db_session.get(Employee, employee.id).settings.rest_gap_pref == "normal"
 
 
+def test_employee_settings_double_shift_pref(client, db_session):
+    """New employees start at 'not_allowed'; the level round-trips and survives a partial update."""
+    location = make_location(db_session)
+    employee = make_employee(db_session, location)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    before = client.put(f"/api/employees/{employee.id}/settings", json={"max_nights": 2})
+    response = client.put(f"/api/employees/{employee.id}/settings", json={"double_shift_pref": "dont_care"})
+    unchanged = client.put(f"/api/employees/{employee.id}/settings", json={"max_nights": 1})
+    app.dependency_overrides.clear()
+
+    assert before.json()["double_shift_pref"] == "not_allowed"
+    assert response.status_code == 200
+    assert response.json()["double_shift_pref"] == "dont_care"
+    assert unchanged.json()["double_shift_pref"] == "dont_care"
+
+
+def test_employee_settings_rejects_bad_double_shift_pref(client, db_session):
+    """A level of the 4-level scale ('avoid'), an unknown one or an explicit null is a 422."""
+    location = make_location(db_session)
+    employee = make_employee(db_session, location)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    responses = [
+        client.put(f"/api/employees/{employee.id}/settings", json={"double_shift_pref": value})
+        for value in ("avoid", "always", None)
+    ]
+    app.dependency_overrides.clear()
+
+    assert [r.status_code for r in responses] == [422, 422, 422]
+    db_session.expire_all()
+    assert db_session.get(Employee, employee.id).settings.double_shift_pref == "not_allowed"
+
+
 def test_update_employee_settings_not_found(client, db_session):
     """Updating settings of an employee that doesn't exist is a 404."""
     login_as(app, admin_user())

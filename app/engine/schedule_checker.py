@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from app.core import shift_timing
-from app.core.enums import ConstraintType
+from app.core.enums import ConstraintType, DoubleShiftPreference
 from app.engine.inputs import WeeklyConstraintInput
 from app.engine.solver import is_eligible, workable_days
 
@@ -88,23 +88,27 @@ def check_schedule(
         state = employee_states.get(emp_id)
         settings = employee_settings.get(emp_id)
 
-        # At most one shift per work day
+        # At most one shift per work day, or 2 for an employee whose double_shift_pref allows it
+        pref = getattr(settings, 'double_shift_pref', None)
+        double_ok = pref is not None and pref != DoubleShiftPreference.NOT_ALLOWED
+        daily_limit = 2 if double_ok else 1
         by_day: Dict[int, List[Placement]] = {}
         for p in rows:
             by_day.setdefault(p.day_idx, []).append(p)
         for d, same_day in sorted(by_day.items()):
-            if len(same_day) > 1:
+            if len(same_day) > daily_limit:
                 violations.append(CheckIssue(
                     'two_shifts_same_day', emp_id, cells=tuple((p.shift_id, d) for p in same_day), day_idx=d,
                 ))
 
-        # Rest between shifts on different days, with each row's own hours
+        # Rest between shifts, with each row's own hours: on different days, and on the same day for an
+        # employee allowed 2 (for anyone else that day is already reported above)
         spans = [
             (p, *shift_timing.placement_span(timings[p.shift_id], p.start_time, p.end_time)) for p in rows
         ]
         for i, (first, _, first_end) in enumerate(spans):
             for second, second_start, _ in spans[i + 1:]:
-                if second.day_idx == first.day_idx:
+                if second.day_idx == first.day_idx and not double_ok:
                     continue
                 rest = (second.day_idx - first.day_idx) * shift_timing.MINUTES_PER_DAY + second_start - first_end
                 if rest < shift_timing.MIN_REST:
