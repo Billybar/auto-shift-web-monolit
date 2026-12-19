@@ -6,7 +6,7 @@ from datetime import date, datetime
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR
 from app.core.enums import (
     ConstraintSource, ConstraintType, DoubleShiftPreference, RoleEnum, ShiftCategory, ShiftDivider, SoftPreference,
-    WorkStreakScope,
+    WeekendPreference, WorkStreakScope,
 )
 from app.core.shift_timing import normalize_clock
 
@@ -96,12 +96,13 @@ class EmployeeSettingsUpdate(BaseModel):
     two_consecutive_nights_pref: Optional[SoftPreference] = None
     consecutive_nights_pref: Optional[SoftPreference] = None
     double_shift_pref: Optional[DoubleShiftPreference] = None
+    weekend_pref: Optional[WeekendPreference] = None
     # The employee's comment (stored on Employee): leave it out to keep it, null clears it
     notes: Optional[str] = None
 
     @field_validator(
         'rest_gap_pref', 'two_rest_gaps_pref', 'two_consecutive_nights_pref', 'consecutive_nights_pref',
-        'double_shift_pref',
+        'double_shift_pref', 'weekend_pref',
     )
     @classmethod
     def preference_not_null(cls, value):
@@ -126,6 +127,7 @@ class EmployeeSettingsResponse(BaseModel):
     two_consecutive_nights_pref: SoftPreference
     consecutive_nights_pref: SoftPreference
     double_shift_pref: DoubleShiftPreference
+    weekend_pref: WeekendPreference
     model_config = ConfigDict(from_attributes=True)
 
 # =======================
@@ -150,6 +152,7 @@ class LocationWeightsBase(BaseModel):
     min_evenings: int = Field(default=DEFAULT_LOCATION_WEIGHTS["min_evenings"], ge=0)
     secondary_position: int = Field(default=DEFAULT_LOCATION_WEIGHTS["secondary_position"], ge=0)
     prefer_to: int = Field(default=DEFAULT_LOCATION_WEIGHTS["prefer_to"], ge=0)
+    weekend_fairness: int = Field(default=DEFAULT_LOCATION_WEIGHTS["weekend_fairness"], ge=0)
 
 class LocationWeightsUpdate(LocationWeightsBase):
     """

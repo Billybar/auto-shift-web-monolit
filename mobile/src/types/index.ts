@@ -116,6 +116,9 @@ export type SoftPreference = 'dont_care' | 'normal' | 'prefer_not' | 'avoid';
 // Whether an employee may work 2 shifts in one work day, e.g. morning + night (DoubleShiftPreference in app/core/enums.py)
 export type DoubleShiftPreference = 'not_allowed' | 'normal' | 'dont_care';
 
+// How much an employee wants weekend shifts (WeekendPreference in app/core/enums.py)
+export type WeekendPreference = 'not_interested' | 'normal' | 'very_interested';
+
 export interface EmployeeSettings {
     id: number;
     min_shifts_per_week: number;
@@ -131,6 +134,8 @@ export interface EmployeeSettings {
     two_consecutive_nights_pref: SoftPreference;
     consecutive_nights_pref: SoftPreference;
     double_shift_pref: DoubleShiftPreference;
+    // Optional: an older server doesn't send it
+    weekend_pref?: WeekendPreference;
 }
 
 export interface EmployeeSettingsUpdate {
@@ -147,6 +152,7 @@ export interface EmployeeSettingsUpdate {
     two_consecutive_nights_pref?: SoftPreference;
     consecutive_nights_pref?: SoftPreference;
     double_shift_pref?: DoubleShiftPreference;
+    weekend_pref?: WeekendPreference;
 }
 
 // --------------------------------
@@ -323,6 +329,7 @@ export interface LocationWeights {
     min_evenings: number;
     secondary_position: number;
     prefer_to: number;
+    weekend_fairness?: number;
 }
 
 // Error body returned by the API. `detail` is a developer-facing string, or a list of

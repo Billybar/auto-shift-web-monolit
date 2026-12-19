@@ -106,17 +106,17 @@ describe('LocationSettingsPage', () => {
         const { user } = renderWithProviders(<LocationSettingsPage />);
 
         await user.click(await screen.findByRole('tab', { name: 'כללי שיבוץ' }));
-        const weekends = await screen.findByLabelText('סופי שבוע ברצף');
+        const weekends = await screen.findByLabelText('הגבלת רצף 4 משמרות שבת');
         expect(weekends).toHaveValue('off');
         expect(screen.getByText(/שישי ערב ולילה, שבת בוקר וערב/)).toBeInTheDocument();
 
-        await user.selectOptions(weekends, 'עד 3 סופי שבוע ברצף');
+        await user.selectOptions(weekends, 'עד 3 משמרות שבת ברצף');
         await user.click(screen.getByRole('button', { name: 'שמירה' }));
 
         await waitFor(() => expect(updateLocationRules).toHaveBeenCalledWith(1, {
             work_streak_scope: 'rolling', limit_weekend_streak: true,
         }));
-        expect(await screen.findByLabelText('סופי שבוע ברצף')).toHaveValue('on');
+        expect(await screen.findByLabelText('הגבלת רצף 4 משמרות שבת')).toHaveValue('on');
     });
 
     it('drops unsaved rule edits on cancel', async () => {

@@ -157,6 +157,24 @@ def test_update_location_weights_as_admin(client, db_session):
     assert "rest_gap" in data
 
 
+def test_weekend_fairness_weight_round_trips_and_refuses_negative(client, db_session):
+    """weekend_fairness starts at its default (on), can be turned off with 0, and can't be negative."""
+    app.dependency_overrides[get_current_admin_user] = override_get_current_admin_user
+    app.dependency_overrides[get_current_user] = override_get_current_admin_user
+    app.dependency_overrides[get_current_scheduler_user] = override_get_current_admin_user
+    location_id = create_location_via_api(client, db_session, "Weekend Loc")
+
+    before = client.get(f"/api/locations/{location_id}/weights")
+    off = client.put(f"/api/locations/{location_id}/weights", json={"weekend_fairness": 0})
+    negative = client.put(f"/api/locations/{location_id}/weights", json={"weekend_fairness": -1})
+    app.dependency_overrides.clear()
+
+    assert before.json()["weekend_fairness"] == DEFAULT_LOCATION_WEIGHTS["weekend_fairness"] == 2
+    assert off.status_code == 200
+    assert off.json()["weekend_fairness"] == 0
+    assert negative.status_code == 422
+
+
 def test_update_location_weights_not_found(client, db_session):
     """
     Ensure the API returns a 404 error if trying to update weights for a non-existent location.

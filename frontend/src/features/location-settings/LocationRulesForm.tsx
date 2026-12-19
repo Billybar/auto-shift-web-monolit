@@ -9,12 +9,12 @@ import type { RuleValues } from './hooks/useLocationRules';
 const WORK_STREAK_OPTIONS: { value: WorkStreakScope; label: string; hint: string }[] = [
     {
         value: 'rolling',
-        label: 'כולל סוף השבוע הקודם',
-        hint: 'ימי עבודה ברצף מסוף השבוע הקודם נספרים: מי שעבד בסופו יקבל יום חופש מוקדם יותר השבוע.',
+        label: 'התחשב בשבוע שעבר',
+        hint: 'ימי עבודה ברצף מסוף השבוע הקודם נספרים.',
     },
     {
         value: 'week',
-        label: 'השבוע הנוכחי בלבד',
+        label: 'התעלם משבוע שעבר',
         hint: 'נספרים רק ימי השבוע הנוכחי (ראשון עד שבת). בין שני שבועות אפשר להגיע ליותר מ-6 ימים ברצף.',
     },
 ];
@@ -22,10 +22,13 @@ const WORK_STREAK_OPTIONS: { value: WorkStreakScope; label: string; hint: string
 // The Select's values for limit_weekend_streak
 const WEEKEND_OPTIONS = [
     { value: 'off', label: 'ללא הגבלה' },
-    { value: 'on', label: 'עד 3 סופי שבוע ברצף' },
+    { value: 'on', label: 'עד 3 משמרות שבת ברצף' },
 ];
-const WEEKEND_HINT = 'סוף שבוע: שישי ערב ולילה, שבת בוקר וערב. משמרת אחת מהן נחשבת סוף שבוע עבודה. '
-    + 'נספרים גם סופי השבוע הקודמים. אילוץ "חייב" גובר על הכלל.';
+const WEEKEND_HINT = 'סוף שבוע: שישי ערב ולילה, שבת בוקר וערב. משמרת אחת מהן נחשבת סוף שבוע עבודה.';
+
+/** What "hard rules" means; the settings tab shows it above the form, the schedule page's modal behind "הסבר". */
+export const RULES_EXPLANATION = 'כללים קשיחים: השיבוץ האוטומטי לא יפר אותם, ובדיקת הלוח מסמנת כל הפרה. '
+    + 'שינוי חל מהשיבוץ והבדיקה הבאים; לוחות שכבר נשמרו לא משתנים.';
 
 interface LocationRulesFormProps {
     values: RuleValues;
@@ -45,10 +48,6 @@ export default function LocationRulesForm({ values, onChange, disabled }: Locati
 
     return (
         <div className="space-y-4">
-            <p className="text-sm text-slate-500">
-                כללים קשיחים: השיבוץ האוטומטי לא יפר אותם, ובדיקת הלוח מסמנת כל הפרה.
-                שינוי חל מהשיבוץ והבדיקה הבאים; לוחות שכבר נשמרו לא משתנים.
-            </p>
             <FormField label="רצף ימי עבודה (עד 6 ימים ברצף)" htmlFor={streakId} hint={streakHint}>
                 <Select
                     id={streakId}
@@ -60,7 +59,7 @@ export default function LocationRulesForm({ values, onChange, disabled }: Locati
                     {WORK_STREAK_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </Select>
             </FormField>
-            <FormField label="סופי שבוע ברצף" htmlFor={weekendId} hint={WEEKEND_HINT}>
+            <FormField label="הגבלת רצף 4 משמרות שבת"htmlFor={weekendId} hint={WEEKEND_HINT}>
                 <Select
                     id={weekendId}
                     value={values.limit_weekend_streak ? 'on' : 'off'}

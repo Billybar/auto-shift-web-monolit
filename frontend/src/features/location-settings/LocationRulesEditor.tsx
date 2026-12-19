@@ -4,7 +4,7 @@ import { Save, Undo2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import InlineAlert from '@/components/ui/InlineAlert';
 import Spinner from '@/components/ui/Spinner';
-import LocationRulesForm from './LocationRulesForm';
+import LocationRulesForm, { RULES_EXPLANATION } from './LocationRulesForm';
 import { useLocationRules } from './hooks/useLocationRules';
 
 /** The "כללי שיבוץ" tab of site settings: the location's hard rules with a save bar. */
@@ -30,6 +30,7 @@ export default function LocationRulesEditor({ locationId }: { locationId: number
 
     return (
         <div className="space-y-4">
+            <p className="text-sm text-slate-500">{RULES_EXPLANATION}</p>
             <LocationRulesForm values={values} onChange={setRule} disabled={isSaving} />
 
             {saveError && <InlineAlert variant="error" title="שמירת כללי השיבוץ נכשלה">{saveError}</InlineAlert>}

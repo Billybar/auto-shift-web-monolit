@@ -312,6 +312,36 @@ def test_history_counts_weekends_in_a_row(db_session):
     assert states[weekday_hours.id].weekend_streak == 0
 
 
+def test_history_counts_weekend_shifts_of_the_last_4_weeks(db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    night = make_shift(db_session, location, "לילה", "23:00", "07:00")
+    busy, early, none = (make_employee(db_session, location, [general], general) for _ in range(3))
+    # Friday evening and night count as 2; the Saturday morning 3 weeks back too
+    _worked(db_session, location, busy, evening, FRIDAY)
+    _worked(db_session, location, busy, night, FRIDAY)
+    _worked(db_session, location, busy, morning, SATURDAY - datetime.timedelta(days=21))
+    # Out of the 4 weeks: the weekend 5 weeks back, and this week's own Friday
+    _worked(db_session, location, busy, evening, SATURDAY - datetime.timedelta(days=28))
+    _worked(db_session, location, busy, evening, SUNDAY + datetime.timedelta(days=5))
+    # Friday morning and Saturday night are not weekend shifts
+    _worked(db_session, location, busy, morning, FRIDAY - datetime.timedelta(days=7))
+    _worked(db_session, location, busy, night, SATURDAY - datetime.timedelta(days=7))
+    # Only the oldest weekend of the 4: no streak, still counted
+    _worked(db_session, location, early, evening, SATURDAY - datetime.timedelta(days=21))
+    _worked(db_session, location, none, morning, FRIDAY)
+    db_session.flush()
+
+    states = calculate_historical_states(db_session, location.id, SUNDAY)
+
+    assert states[busy.id].weekend_shifts == 3
+    assert states[busy.id].weekend_streak == 1
+    assert (states[early.id].weekend_shifts, states[early.id].weekend_streak) == (1, 0)
+    assert states[none.id].weekend_shifts == 0
+
+
 def test_weekend_rule_in_auto_assign_and_check(db_session):
     location = make_location(db_session)
     location.rules.limit_weekend_streak = True

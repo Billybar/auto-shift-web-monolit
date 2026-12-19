@@ -45,6 +45,15 @@ class DoubleShiftPreference(str, enum.Enum):
     NORMAL = "normal"
     DONT_CARE = "dont_care"
 
+# How much an employee wants weekend shifts (Friday evening / night, Saturday morning / evening), which
+# pay more: the solver multiplies the location's weekend_fairness weight by WEEKEND_PREFERENCE_MULTIPLIER
+# (app/core/constants.py). NOT_INTERESTED gets them only when the others have clearly more (it is not a
+# block; cannot_work marks are), VERY_INTERESTED takes as many as the other rules allow
+class WeekendPreference(str, enum.Enum):
+    NOT_INTERESTED = "not_interested"
+    NORMAL = "normal"
+    VERY_INTERESTED = "very_interested"
+
 # Which days a location's "at most MAX_WORK_STREAK days in a row" rule counts (LocationRules):
 # ROLLING (the default) carries over the trailing streak from the end of the previous week; WEEK
 # counts only the days of the scheduled week (Sun-Sat), ignoring last week

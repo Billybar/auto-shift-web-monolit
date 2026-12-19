@@ -11,7 +11,7 @@ from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR,
 from app.core.database import Base
 from app.core.enums import (
     ConstraintSource, ConstraintType, DoubleShiftPreference, RoleEnum, ShiftCategory, SoftPreference,
-    WorkStreakScope,
+    WeekendPreference, WorkStreakScope,
 )
 
 
@@ -285,6 +285,11 @@ class LocationWeights(Base):
         default=DEFAULT_LOCATION_WEIGHTS["prefer_to"],
         server_default=str(DEFAULT_LOCATION_WEIGHTS["prefer_to"]),
     )
+    weekend_fairness: Mapped[int] = mapped_column(
+        Integer,
+        default=DEFAULT_LOCATION_WEIGHTS["weekend_fairness"],
+        server_default=str(DEFAULT_LOCATION_WEIGHTS["weekend_fairness"]),
+    )
 
     location: Mapped["Location"] = relationship("Location", back_populates="weights")
 
@@ -372,6 +377,9 @@ _SOFT_PREFERENCE_TYPE = Enum(SoftPreference, name="softpreference", values_calla
 _DOUBLE_SHIFT_PREFERENCE_TYPE = Enum(
     DoubleShiftPreference, name="doubleshiftpreference", values_callable=lambda obj: [e.value for e in obj],
 )
+_WEEKEND_PREFERENCE_TYPE = Enum(
+    WeekendPreference, name="weekendpreference", values_callable=lambda obj: [e.value for e in obj],
+)
 
 
 class EmployeeSettings(Base):
@@ -412,6 +420,12 @@ class EmployeeSettings(Base):
     double_shift_pref: Mapped[DoubleShiftPreference] = mapped_column(
         _DOUBLE_SHIFT_PREFERENCE_TYPE, default=DoubleShiftPreference.NOT_ALLOWED,
         server_default=DoubleShiftPreference.NOT_ALLOWED.value, nullable=False,
+    )
+    # How much the employee wants weekend shifts; scales the location's weekend_fairness weight for them
+    # (WEEKEND_PREFERENCE_MULTIPLIER)
+    weekend_pref: Mapped[WeekendPreference] = mapped_column(
+        _WEEKEND_PREFERENCE_TYPE, default=WeekendPreference.NORMAL,
+        server_default=WeekendPreference.NORMAL.value, nullable=False,
     )
 
     employee: Mapped["Employee"] = relationship("Employee", back_populates="settings")

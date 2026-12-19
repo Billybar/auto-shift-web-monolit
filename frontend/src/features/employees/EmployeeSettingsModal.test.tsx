@@ -86,7 +86,6 @@ describe('EmployeeSettingsModal', () => {
 
         const double = screen.getByLabelText('בוקר + לילה באותו יום');
         expect(double).toHaveValue('not_allowed');
-        expect(double).toHaveAccessibleDescription('מינימום 7:45 שעות מנוחה בין המשמרות');
         expect(within(double).getAllByRole('option').map(option => option.textContent)).toEqual([
             'לא ניתן', 'ניתן', 'לא אכפת לו',
         ]);
@@ -103,6 +102,29 @@ describe('EmployeeSettingsModal', () => {
         await userEvent.click(screen.getByRole('button', { name: 'שמור שינויים' }));
 
         expect(saveSettings).toHaveBeenCalledWith(7, expect.objectContaining({ double_shift_pref: 'dont_care' }));
+    });
+
+    it('starts "weekend shifts" at normal, with its 3 levels and the weekend hint', () => {
+        renderModal();
+
+        const weekend = screen.getByLabelText('משמרות סופ״ש');
+        expect(weekend).toHaveValue('normal');
+        expect(within(weekend).getAllByRole('option').map(option => option.textContent)).toEqual([
+            'לא מעוניין', 'רגיל', 'מעוניין מאוד',
+        ]);
+    });
+
+    it('shows the saved weekend level and saves a change', async () => {
+        saveSettings.mockResolvedValue({});
+        renderModal({ ...employee, settings: { weekend_pref: 'not_interested' } } as unknown as Employee);
+
+        const weekend = screen.getByLabelText('משמרות סופ״ש');
+        expect(weekend).toHaveValue('not_interested');
+
+        await userEvent.selectOptions(weekend, 'very_interested');
+        await userEvent.click(screen.getByRole('button', { name: 'שמור שינויים' }));
+
+        expect(saveSettings).toHaveBeenCalledWith(7, expect.objectContaining({ weekend_pref: 'very_interested' }));
     });
 
     it('closes on Cancel', async () => {

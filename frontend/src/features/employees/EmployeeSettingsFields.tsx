@@ -1,12 +1,12 @@
 // src/features/employees/EmployeeSettingsFields.tsx
 import {
-    DOUBLE_SHIFT_HINT, DOUBLE_SHIFT_OPTIONS, DOUBLE_SHIFT_ROW, PREFERENCE_ROWS, PREFERENCES_TITLE, SETTINGS_ROWS,
-    SETTINGS_TITLE, SOFT_PREFERENCE_OPTIONS,
+    DOUBLE_SHIFT_OPTIONS, DOUBLE_SHIFT_ROW, PREFERENCE_ROWS, PREFERENCES_TITLE, SETTINGS_ROWS,
+    SETTINGS_TITLE, SOFT_PREFERENCE_OPTIONS, WEEKEND_OPTIONS, WEEKEND_ROW,
 } from './hooks/useEmployeeSettingsForm';
 import type { EmployeeSettingsField, EmployeeSettingsFormValues, LimitField } from './hooks/useEmployeeSettingsForm';
 import FormField from '@/components/ui/FormField';
 import { Input, Select } from '@/components/ui/Input';
-import type { DoubleShiftPreference, SoftPreference } from '@/types';
+import type { DoubleShiftPreference, SoftPreference, WeekendPreference } from '@/types';
 
 interface EmployeeSettingsFieldsProps {
     values: EmployeeSettingsFormValues;
@@ -68,24 +68,37 @@ export default function EmployeeSettingsFields({ values, onFieldChange, error, s
                 ))}
 
                 {/* 2 shifts in one work day: its own scale, since 'not_allowed' is a hard rule */}
-                <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-4">
-                        <label htmlFor={`pref-${DOUBLE_SHIFT_ROW.key}`} className="text-xs font-medium text-slate-700">
-                            {DOUBLE_SHIFT_ROW.label}
-                        </label>
-                        <Select
-                            id={`pref-${DOUBLE_SHIFT_ROW.key}`}
-                            value={values[DOUBLE_SHIFT_ROW.key]}
-                            onChange={(e) => onFieldChange(DOUBLE_SHIFT_ROW.key, e.target.value as DoubleShiftPreference)}
-                            aria-describedby={`pref-${DOUBLE_SHIFT_ROW.key}-hint`}
-                            className={`w-36 p-1.5 ${SOFT_COLOR}`}
-                        >
-                            {DOUBLE_SHIFT_OPTIONS.map(option => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                            ))}
-                        </Select>
-                    </div>
-                    <p id={`pref-${DOUBLE_SHIFT_ROW.key}-hint`} className="text-[11px] text-slate-500">{DOUBLE_SHIFT_HINT}</p>
+                <div className="flex items-center justify-between gap-4">
+                    <label htmlFor={`pref-${DOUBLE_SHIFT_ROW.key}`} className="text-xs font-medium text-slate-700">
+                        {DOUBLE_SHIFT_ROW.label}
+                    </label>
+                    <Select
+                        id={`pref-${DOUBLE_SHIFT_ROW.key}`}
+                        value={values[DOUBLE_SHIFT_ROW.key]}
+                        onChange={(e) => onFieldChange(DOUBLE_SHIFT_ROW.key, e.target.value as DoubleShiftPreference)}
+                        className={`w-36 p-1.5 ${SOFT_COLOR}`}
+                    >
+                        {DOUBLE_SHIFT_OPTIONS.map(option => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                    </Select>
+                </div>
+
+                {/* Weekend shifts: its own scale, from "not interested" to "very interested" */}
+                <div className="flex items-center justify-between gap-4">
+                    <label htmlFor={`pref-${WEEKEND_ROW.key}`} className="text-xs font-medium text-slate-700">
+                        {WEEKEND_ROW.label}
+                    </label>
+                    <Select
+                        id={`pref-${WEEKEND_ROW.key}`}
+                        value={values[WEEKEND_ROW.key]}
+                        onChange={(e) => onFieldChange(WEEKEND_ROW.key, e.target.value as WeekendPreference)}
+                        className={`w-36 p-1.5 ${SOFT_COLOR}`}
+                    >
+                        {WEEKEND_OPTIONS.map(option => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                    </Select>
                 </div>
             </div>
 

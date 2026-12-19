@@ -31,6 +31,8 @@ MAX_WEEKEND_STREAK = 3
 # Day of week, 0 = Sunday (as ShiftDemand.day_of_week)
 FRIDAY = 5
 SATURDAY = 6
+# The weeks before the scheduled one whose weekend shifts count for the weekend_fairness weight
+WEEKEND_FAIRNESS_WEEKS = 4
 
 # "7:00", "07:00" or "07:00:00" (seconds are ignored); "24:00" means midnight
 _CLOCK = re.compile(r'(\d{1,2}):(\d{2})(?::\d{2})?')
@@ -209,7 +211,8 @@ def rest_rules(timings: Iterable[ShiftTiming]) -> RestRules:
 def is_weekend_shift(weekday: int, category: ShiftCategory) -> bool:
     """
     True for a weekend shift: Friday evening or night, Saturday morning or evening (weekday: 0 = Sunday).
-    Friday morning and Saturday night are not weekend shifts.
+    Friday morning and Saturday night are not weekend shifts. The one definition of a weekend shift,
+    for both the limit_weekend_streak rule and the weekend_fairness weight.
     """
     if weekday == FRIDAY:
         return category in (ShiftCategory.EVENING, ShiftCategory.NIGHT)

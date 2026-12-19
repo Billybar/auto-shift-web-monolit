@@ -1,6 +1,6 @@
 from typing import Dict, Tuple
 
-from app.core.enums import SoftPreference
+from app.core.enums import SoftPreference, WeekendPreference
 
 # Default penalty weights for the solver, used whenever a location has not customized them.
 # Single source of truth for LocationWeights (model defaults), the API schema, and the engine fallback.
@@ -24,6 +24,10 @@ DEFAULT_LOCATION_WEIGHTS: Dict[str, int] = {
     # Per "prefer to work" mark the employee didn't get. Keep it below target_shifts, so a preference
     # changes which shifts an employee gets, not how many
     "prefer_to": 5,
+    # Splits the weekend shifts evenly over the last WEEKEND_FAIRNESS_WEEKS weeks and this one: an
+    # employee's k-th weekend shift costs weight × (their weekend shifts before + k). Keep it well below
+    # target_shifts, so it changes which shifts an employee gets, not how many
+    "weekend_fairness": 2,
 }
 
 # Each employee's level scales the location's weight for them. Keep the multipliers whole numbers:
@@ -34,6 +38,14 @@ SOFT_PREFERENCE_MULTIPLIER: Dict[SoftPreference, int] = {
     SoftPreference.NORMAL: 1,
     SoftPreference.PREFER_NOT: 2,
     SoftPreference.AVOID: 4,
+}
+
+# The same for the weekend_fairness weight, on its own scale (EmployeeSettings.weekend_pref). 0 makes
+# weekend shifts free for a very_interested employee, so they get as many as the other rules allow
+WEEKEND_PREFERENCE_MULTIPLIER: Dict[WeekendPreference, int] = {
+    WeekendPreference.NOT_INTERESTED: 3,
+    WeekendPreference.NORMAL: 1,
+    WeekendPreference.VERY_INTERESTED: 0,
 }
 
 # The weights an employee can scale: (EmployeeSettings attribute, LocationWeights name)

@@ -82,7 +82,7 @@ const savedShift = (date: string): Assignment => ({ employee_id: DANA.id, shift_
 const WEIGHTS: LocationWeights = {
     target_shifts: 1, rest_gap: 2, two_rest_gaps: 3, consecutive_nights: 4, two_consecutive_nights: 5,
     max_nights: 6, max_mornings: 7, max_evenings: 8, min_nights: 9, min_mornings: 10, min_evenings: 11,
-    secondary_position: 12, prefer_to: 13,
+    secondary_position: 12, prefer_to: 13, weekend_fairness: 14,
 };
 
 const MAX_SHIFTS: ScheduleViolation = { code: 'max_shifts', employee_id: DANA.id, cells: [], count: 7, limit: 6 };

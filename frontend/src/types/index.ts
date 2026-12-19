@@ -133,6 +133,10 @@ export type SoftPreference = 'dont_care' | 'normal' | 'prefer_not' | 'avoid';
 // Whether an employee may work 2 shifts in one work day, e.g. morning + night (DoubleShiftPreference in app/core/enums.py)
 export type DoubleShiftPreference = 'not_allowed' | 'normal' | 'dont_care';
 
+// How much an employee wants weekend shifts (Friday evening / night, Saturday morning / evening); scales the
+// location's weekend_fairness weight for them (WeekendPreference in app/core/enums.py)
+export type WeekendPreference = 'not_interested' | 'normal' | 'very_interested';
+
 export interface EmployeeSettings {
     id: number;
     min_shifts_per_week: number;
@@ -148,6 +152,7 @@ export interface EmployeeSettings {
     two_consecutive_nights_pref: SoftPreference;
     consecutive_nights_pref: SoftPreference;
     double_shift_pref: DoubleShiftPreference;
+    weekend_pref: WeekendPreference;
 }
 
 export interface EmployeeSettingsUpdate {
@@ -164,6 +169,7 @@ export interface EmployeeSettingsUpdate {
     two_consecutive_nights_pref?: SoftPreference;
     consecutive_nights_pref?: SoftPreference;
     double_shift_pref?: DoubleShiftPreference;
+    weekend_pref?: WeekendPreference;
     // The employee's comment, saved with the settings (left out keeps it, null clears it)
     notes?: string | null;
 }
@@ -186,6 +192,7 @@ export interface Weights {
     two_consecutive_nights: number;
     secondary_position: number;
     prefer_to: number;
+    weekend_fairness: number;
 }
 
 export interface WeightsUpdate {
@@ -202,6 +209,7 @@ export interface WeightsUpdate {
     two_consecutive_nights?: number;
     secondary_position?: number;
     prefer_to?: number;
+    weekend_fairness?: number;
 }
 
 // --------------------------------
@@ -516,6 +524,7 @@ export interface LocationWeights {
     min_evenings: number;
     secondary_position: number;
     prefer_to: number;
+    weekend_fairness: number;
 }
 // The external systems a constraints export comes from (backend ConstraintSource)
 export type ImportSource = 'yalam' | 'mishmarot';

@@ -5,7 +5,7 @@ from app.core.constants import PERSONAL_WEIGHTS
 from app.core.enums import ConstraintType, DoubleShiftPreference, ShiftCategory
 from app.engine.employee_history import EmployeeHistoricalState
 from app.engine.inputs import FreezeInput, LocationRulesInput, WeeklyConstraintInput
-from app.engine.weights import personal_weight, resolve_weights
+from app.engine.weights import personal_weight, resolve_weights, weekend_weight
 from typing import FrozenSet, Iterable, List, Dict, Optional, Sequence, Tuple
 
 # The soft limits per shift category: EmployeeSettings attributes, which are also the weight names
@@ -466,4 +466,38 @@ class ConstraintManager:
             else:
                 objective_terms.append((1 - sum(variables)) * w['PREFER_TO'])
 
+        # 6. Weekend fairness: weekend shifts pay more, so they are split evenly over the last
+        # WEEKEND_FAIRNESS_WEEKS weeks and this one
+        objective_terms.extend(self._weekend_fairness_terms(employee_settings, employee_states, w['WEEKEND_FAIRNESS']))
+
         return objective_terms
+
+    def _weekend_fairness_terms(self, employee_settings, employee_states, base_weight: int) -> list:
+        """
+        A rising cost per weekend shift (shift_timing.weekend_cells): an employee's k-th weekend shift
+        this week costs weight × (their weekend shifts in the previous weeks + k), so the total grows with
+        the square of their 4-week count and the cheapest split is the most even one. The weight is the
+        location's, scaled by the employee's weekend_pref (0 for very_interested: free, so they take as
+        many as the other rules allow). Frozen weekend cards count toward the load; nothing here is hard,
+        so a freeze stays feasible.
+        History means a new employee, or one back from a vacation, catches up with more weekends for a
+        few weeks.
+        """
+        cells = sorted(shift_timing.weekend_cells(self.timings, self.num_days))
+        if not cells or base_weight <= 0:
+            return []
+        cells_per_day = Counter(d for d, _ in cells)
+        terms = []
+        for emp in self.employees:
+            emp_weight = weekend_weight(base_weight, getattr(employee_settings.get(emp.id), 'weekend_pref', None))
+            if emp_weight <= 0:
+                continue
+            state = employee_states.get(emp.id)
+            before = state.weekend_shifts if state else 0
+            # One step per weekend shift the daily limits allow; the steps' costs rise, so the
+            # minimizer always takes the cheap ones first and no ordering is needed
+            most = sum(min(self._daily_limit(emp.id, d), count) for d, count in cells_per_day.items())
+            steps = [self.model.NewBoolVar(f'weekend_e{emp.id}_k{k}') for k in range(1, most + 1)]
+            self.model.Add(sum(steps) == sum(self.shift_vars[(emp.id, d, s)] for d, s in cells))
+            terms.extend(step * (emp_weight * (before + k)) for k, step in enumerate(steps, start=1))
+        return terms

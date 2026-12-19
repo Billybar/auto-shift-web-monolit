@@ -1,6 +1,8 @@
 // src/features/employees/hooks/useEmployeeSettingsForm.ts
 import { useState } from 'react';
-import type { DoubleShiftPreference, Employee, EmployeeSettings, EmployeeSettingsUpdate, SoftPreference } from '@/types';
+import type {
+    DoubleShiftPreference, Employee, EmployeeSettings, EmployeeSettingsUpdate, SoftPreference, WeekendPreference,
+} from '@/types';
 
 // Every field has a value in the form: empty limits from the DB are shown (and saved) with the defaults below.
 // The comment isn't a shift setting: each modal keeps it in its own state.
@@ -11,7 +13,7 @@ export type PreferenceField =
     | 'two_rest_gaps_pref'
     | 'two_consecutive_nights_pref'
     | 'consecutive_nights_pref';
-export type LimitField = Exclude<EmployeeSettingsField, PreferenceField | 'double_shift_pref'>;
+export type LimitField = Exclude<EmployeeSettingsField, PreferenceField | 'double_shift_pref' | 'weekend_pref'>;
 
 const DEFAULT_SETTINGS: EmployeeSettingsFormValues = {
     min_shifts_per_week: 0,
@@ -27,6 +29,7 @@ const DEFAULT_SETTINGS: EmployeeSettingsFormValues = {
     two_consecutive_nights_pref: 'normal',
     consecutive_nights_pref: 'normal',
     double_shift_pref: 'not_allowed',
+    weekend_pref: 'normal',
 };
 
 export const SETTINGS_TITLE = 'הגדרת משמרות עובד';
@@ -41,7 +44,7 @@ export const SETTINGS_ROWS: { label: string; minKey: LimitField; maxKey: LimitFi
 ];
 
 // How much the employee minds each soft penalty; the solver scales the site's weight by the level
-export const PREFERENCES_TITLE = 'העדפות מנוחה ולילות';
+export const PREFERENCES_TITLE = 'כיוונון שיבוץ אישי';
 
 export const PREFERENCE_ROWS: { label: string; key: PreferenceField }[] = [
     { label: 'מנוחה קצרה בין משמרות', key: 'rest_gap_pref' },
@@ -68,7 +71,16 @@ export const DOUBLE_SHIFT_OPTIONS: { value: DoubleShiftPreference; label: string
     { value: 'dont_care', label: 'לא אכפת לו' },
 ];
 
-export const DOUBLE_SHIFT_HINT = 'מינימום 7:45 שעות מנוחה בין המשמרות';
+// Weekend shifts (Friday evening / night, Saturday morning / evening) pay more, so auto-assign splits them
+// evenly over 4 weeks. A separate scale: 'not_interested' triples the site's weight for the employee, and
+// 'very_interested' makes them free, so the employee gets as many as the other rules allow
+export const WEEKEND_ROW = { label: 'משמרות סופ״ש', key: 'weekend_pref' } as const;
+
+export const WEEKEND_OPTIONS: { value: WeekendPreference; label: string }[] = [
+    { value: 'not_interested', label: 'לא מעוניין' },
+    { value: 'normal', label: 'רגיל' },
+    { value: 'very_interested', label: 'מעוניין מאוד' },
+];
 
 // The saved values of the form's fields, over the defaults (an empty limit keeps its default)
 const toFormValues = (settings?: EmployeeSettings | null): EmployeeSettingsFormValues => {

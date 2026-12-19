@@ -21,6 +21,7 @@ const WEIGHTS: LocationWeights = {
     max_nights: 9,
     prefer_to: 11,
     secondary_position: 12,
+    weekend_fairness: 13,
 };
 
 const REST_GAP = 'מנוחה קצרה בין משמרות';
@@ -58,6 +59,8 @@ describe('OptimizationWeightsModal', () => {
         expect(screen.getByText('8 עד 10 שעות מנוחה, בין משמרות')).toBeInTheDocument();
         expect(screen.getByText('20%')).toBeInTheDocument();
         expect(screen.getByRole('slider', { name: REST_GAP })).toHaveAttribute('aria-valuenow', '10');
+        expect(screen.getByRole('slider', { name: 'חלוקה שווה של משמרות סופ״ש' })).toHaveAttribute('aria-valuenow', '13');
+        expect(screen.getByText('26%')).toBeInTheDocument();
     });
 
     it('shows a weight above the scale at its end, with its real value', () => {

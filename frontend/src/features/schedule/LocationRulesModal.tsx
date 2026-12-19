@@ -1,12 +1,12 @@
 // src/features/schedule/LocationRulesModal.tsx
-import type { FormEvent } from 'react';
-import { X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Info, X } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/Dialog';
 import InlineAlert from '@/components/ui/InlineAlert';
 import Spinner from '@/components/ui/Spinner';
-import LocationRulesForm from '@/features/location-settings/LocationRulesForm';
+import LocationRulesForm, { RULES_EXPLANATION } from '@/features/location-settings/LocationRulesForm';
 import { useLocationRules } from '@/features/location-settings/hooks/useLocationRules';
 
 interface LocationRulesModalProps {
@@ -22,6 +22,7 @@ interface LocationRulesModalProps {
  */
 export default function LocationRulesModal({ locationId, onClose, onSaved }: LocationRulesModalProps) {
     const { values, setRule, isDirty, save, isLoading, loadError, reload, isSaving, saveError } = useLocationRules(locationId);
+    const [showExplanation, setShowExplanation] = useState(false);
 
     const close = () => {
         if (!isSaving) onClose();
@@ -45,7 +46,22 @@ export default function LocationRulesModal({ locationId, onClose, onSaved }: Loc
                 >
                     <X size={24} />
                 </DialogClose>
-                <DialogTitle className="mb-4 text-slate-800">כללי שיבוץ</DialogTitle>
+                <div className="mb-4">
+                    <div className="flex items-center gap-3">
+                        <DialogTitle className="text-slate-800">כללי שיבוץ</DialogTitle>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setShowExplanation((open) => !open)}
+                            aria-expanded={showExplanation}
+                            className="gap-1 px-1.5 py-0.5"
+                        >
+                            <Info size={16} />
+                            הסבר
+                        </Button>
+                    </div>
+                    {showExplanation && <p className="text-sm text-slate-500 mt-1">{RULES_EXPLANATION}</p>}
+                </div>
 
                 {loadError ? (
                     <InlineAlert variant="error" title="טעינת כללי השיבוץ נכשלה" action={{ label: 'נסה שוב', onClick: () => void reload() }}>

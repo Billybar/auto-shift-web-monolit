@@ -21,3 +21,5 @@ class EmployeeHistoricalState:
     # Weekends in a row with at least one weekend shift, up to the last weekend before the week
     # (capped at MAX_WEEKEND_STREAK; for the location rule limit_weekend_streak)
     weekend_streak: int = 0
+    # Weekend shifts worked in the WEEKEND_FAIRNESS_WEEKS weeks before the week (for the weekend_fairness weight)
+    weekend_shifts: int = 0
