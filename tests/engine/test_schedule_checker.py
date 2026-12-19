@@ -1,7 +1,8 @@
 from app.core import shift_timing
-from app.core.enums import ConstraintType, DoubleShiftPreference
+from app.core.enums import ConstraintType, DoubleShiftPreference, WorkStreakScope
 from app.core.models import Employee, EmployeeSettings, LocationWeights
 from app.engine.employee_history import EmployeeHistoricalState
+from app.engine.inputs import LocationRulesInput
 from app.engine.schedule_checker import Placement, check_schedule
 from tests.engine.helpers import DEFAULT_POSITION, QUIET, constraint, shift, solve
 
@@ -17,7 +18,12 @@ SHIFTS = [
 DEMAND = {(s.id, d, DEFAULT_POSITION): 1 for s in SHIFTS for d in range(7)}
 
 
-def check(placements, *, settings=None, states=None, constraints=None, positions=None, demand=None, active=(1,)):
+WEEK_ONLY = LocationRulesInput(work_streak_scope=WorkStreakScope.WEEK)
+
+
+def check(
+    placements, *, settings=None, states=None, constraints=None, positions=None, demand=None, active=(1,), rules=None,
+):
     if positions is None:
         positions = {emp_id: {DEFAULT_POSITION} for emp_id in active}
     return check_schedule(
@@ -29,6 +35,7 @@ def check(placements, *, settings=None, states=None, constraints=None, positions
         employee_settings=settings or {},
         employee_states=states or {},
         active_employee_ids=active,
+        rules=rules,
     )
 
 
@@ -178,6 +185,7 @@ def test_seven_days_in_a_row():
     assert (issue.days, issue.limit) == (7, shift_timing.MAX_WORK_STREAK)
     # Only the day past the limit is marked
     assert issue.cells == ((MORNING, 6),)
+    assert issue.from_previous_week is False
 
 
 def test_six_days_in_a_row_is_allowed():
@@ -194,6 +202,25 @@ def test_streak_counts_last_week():
     assert codes(result.violations) == ["work_streak"]
     assert result.violations[0].days == 7
     assert result.violations[0].cells == ((MORNING, 0),)
+    assert result.violations[0].from_previous_week is True
+
+
+def test_week_only_streak_ignores_last_week():
+    states = {1: EmployeeHistoricalState(employee_id=1, history_streak=6)}
+
+    result = check([at(MORNING, d) for d in range(6)], states=states, rules=WEEK_ONLY)
+
+    assert result.violations == []
+
+
+def test_week_only_streak_still_flags_seven_days_in_the_week():
+    states = {1: EmployeeHistoricalState(employee_id=1, history_streak=6)}
+
+    result = check([at(MORNING, d) for d in range(7)], states=states, rules=WEEK_ONLY)
+
+    assert codes(result.violations) == ["work_streak"]
+    issue = result.violations[0]
+    assert (issue.days, issue.cells, issue.from_previous_week) == (7, ((MORNING, 6),), False)
 
 
 def test_streak_of_last_week_alone_is_not_flagged():
@@ -295,12 +322,12 @@ def test_nights_in_a_row_are_not_checked():
 
 # --- Drift: whatever the engine produces passes the checker ---
 
-def _engine_week_passes(employees, *, settings=None, states=None, constraints=None, demand=None):
+def _engine_week_passes(employees, *, settings=None, states=None, constraints=None, demand=None, rules=None):
     shifts = SHIFTS[:3]
     demand = demand or {(s.id, d): 1 for s in shifts for d in range(7)}
     result = solve(
         employees, shifts, demand, weights=LocationWeights(**QUIET),
-        settings=settings, states=states, constraints=constraints,
+        settings=settings, states=states, constraints=constraints, rules=rules,
     )
     assert result.status in ("OPTIMAL", "FEASIBLE")
     placements = [
@@ -317,6 +344,7 @@ def _engine_week_passes(employees, *, settings=None, states=None, constraints=No
         employee_settings=settings or {},
         employee_states=states or {},
         active_employee_ids=[e.id for e in employees],
+        rules=rules,
     )
     assert checked.violations == []
 
@@ -329,6 +357,14 @@ def test_engine_output_passes_with_history():
     }
 
     _engine_week_passes(employees, states=states)
+
+
+def test_engine_output_passes_with_week_only_streak():
+    """The engine may give a week-only location 6 days after 6 last week; the checker, with the same rules, agrees."""
+    employees = [Employee(id=i, is_active=True) for i in range(1, 5)]
+    states = {i: EmployeeHistoricalState(employee_id=i, history_streak=6) for i in range(1, 5)}
+
+    _engine_week_passes(employees, states=states, rules=WEEK_ONLY)
 
 
 def test_engine_output_passes_with_requests_and_limits():

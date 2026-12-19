@@ -3,14 +3,16 @@ Checks a finished week (typically edited by hand after auto-assign) against the 
 
 Only the hard rules are checked, mirroring ConstraintManager._add_hard_constraints and
 CoverageModel; the soft rules of the objective are not. Rest is measured with each row's own hours
-(its start/end override, when set). Nothing looks past the end of the week.
+(its start/end override, when set). Nothing looks past the end of the week. The location's hard
+rules (LocationRulesInput) must be the same instance the solver got, or the check would flag what
+auto-assign produced.
 """
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from app.core import shift_timing
 from app.core.enums import ConstraintType, DoubleShiftPreference
-from app.engine.inputs import WeeklyConstraintInput
+from app.engine.inputs import LocationRulesInput, WeeklyConstraintInput
 from app.engine.solver import is_eligible, workable_days
 
 
@@ -40,7 +42,8 @@ class CheckIssue:
     days: Optional[int] = None
     count: Optional[int] = None
     limit: Optional[int] = None
-    # The rest is counted from the employee's last shift of the previous week
+    # short_rest: counted from the employee's last shift of the previous week;
+    # work_streak: the run began in the previous week
     from_previous_week: bool = False
 
 
@@ -64,6 +67,7 @@ def check_schedule(
     employee_states: Dict[int, object],
     active_employee_ids: Iterable[int],
     num_days: int = 7,
+    rules: Optional[LocationRulesInput] = None,
 ) -> CheckResult:
     """
     :param placements: the week's rows; day_idx 0..num_days-1
@@ -73,7 +77,9 @@ def check_schedule(
     :param employee_states: employee_id -> EmployeeHistoricalState
     :param active_employee_ids: the employees the "must happen" rules (must_work, weekly minimum)
         apply to; rules about the placements apply to whoever is placed
+    :param rules: the location's hard rules, as given to the solver; None means the defaults
     """
+    rules = rules or LocationRulesInput()
     timings = shift_timing.build_timings(shifts)
     shift_ids = list(timings)
     result = CheckResult()
@@ -127,8 +133,8 @@ def check_schedule(
                         cells=((p.shift_id, p.day_idx),), rest_minutes=rest, from_previous_week=True,
                     ))
 
-        # Days in a row, counting the streak at the end of the previous week
-        history = state.history_streak if state else 0
+        # Days in a row, counting the streak at the end of the previous week when the rules say so
+        history = state.history_streak if (state and rules.streak_counts_history) else 0
         run = history
         for d in range(num_days + 1):
             if d < num_days and d in by_day:
@@ -141,7 +147,7 @@ def check_schedule(
                 violations.append(CheckIssue(
                     'work_streak', emp_id,
                     cells=tuple((p.shift_id, day) for day in over for p in by_day[day]),
-                    days=run, limit=shift_timing.MAX_WORK_STREAK,
+                    days=run, limit=shift_timing.MAX_WORK_STREAK, from_previous_week=run_start < 0,
                 ))
             run = 0
 

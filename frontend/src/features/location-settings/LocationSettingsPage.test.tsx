@@ -1,10 +1,11 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getConstraintGroups } from '@/api/constraintGroups';
-import { getDemandTemplate } from '@/api/locations';
+import { getDemandTemplate, getLocationRules, updateLocationRules } from '@/api/locations';
 import { getPositions } from '@/api/positions';
 import { getShiftDefinitions } from '@/api/shiftDefinitions';
+import { notify } from '@/lib/notify';
 import { apiError } from '@/test/apiErrors';
 import { testConstraintGroup, testPosition, testShift } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/renderWithProviders';
@@ -18,6 +19,8 @@ vi.mock('@/api/positions', async (importOriginal) => ({
 vi.mock('@/api/locations', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/locations')>()),
     getDemandTemplate: vi.fn(),
+    getLocationRules: vi.fn(),
+    updateLocationRules: vi.fn(),
 }));
 
 vi.mock('@/api/shiftDefinitions', async (importOriginal) => ({
@@ -36,6 +39,10 @@ describe('LocationSettingsPage', () => {
         vi.mocked(getDemandTemplate).mockResolvedValue({ location_id: 1, cells: [] });
         vi.mocked(getShiftDefinitions).mockResolvedValue([testShift(1)]);
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(1, { name: 'שורת בוקר' })]);
+        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: 1, work_streak_scope: 'rolling' });
+        vi.mocked(updateLocationRules).mockImplementation(async (locationId, rules) => ({
+            id: 1, location_id: locationId, work_streak_scope: rules.work_streak_scope ?? 'rolling',
+        }));
     });
 
     it('asks for a location first', () => {
@@ -75,5 +82,47 @@ describe('LocationSettingsPage', () => {
 
         await user.click(screen.getByRole('tab', { name: 'שורות בלוח האילוצים' }));
         expect(await screen.findByDisplayValue('שורת בוקר')).toBeInTheDocument();
+    });
+
+    it('edits the scheduling rules in their own tab', async () => {
+        const { user } = renderWithProviders(<LocationSettingsPage />);
+
+        await user.click(await screen.findByRole('tab', { name: 'כללי שיבוץ' }));
+        const streak = await screen.findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)');
+        expect(streak).toHaveValue('rolling');
+        expect(screen.getByRole('button', { name: 'שמירה' })).toBeDisabled();
+
+        await user.selectOptions(streak, 'week');
+        expect(screen.getByText(/נספרים רק ימי השבוע הנוכחי/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'שמירה' }));
+
+        await waitFor(() => expect(notify.success).toHaveBeenCalledWith('כללי השיבוץ נשמרו'));
+        expect(updateLocationRules).toHaveBeenCalledWith(1, { work_streak_scope: 'week' });
+        expect(screen.getByRole('button', { name: 'שמירה' })).toBeDisabled();
+    });
+
+    it('drops unsaved rule edits on cancel', async () => {
+        const { user } = renderWithProviders(<LocationSettingsPage />);
+
+        await user.click(await screen.findByRole('tab', { name: 'כללי שיבוץ' }));
+        const streak = await screen.findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)');
+        await user.selectOptions(streak, 'week');
+        await user.click(screen.getByRole('button', { name: 'ביטול שינויים' }));
+
+        expect(streak).toHaveValue('rolling');
+        expect(updateLocationRules).not.toHaveBeenCalled();
+    });
+
+    it('shows a failed rules load with a retry', async () => {
+        vi.mocked(getLocationRules).mockRejectedValue(apiError(500));
+        const { user } = renderWithProviders(<LocationSettingsPage />);
+
+        await user.click(await screen.findByRole('tab', { name: 'כללי שיבוץ' }));
+        expect(await screen.findByText('טעינת כללי השיבוץ נכשלה', {}, { timeout: 4000 })).toBeInTheDocument();
+
+        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: 1, work_streak_scope: 'week' });
+        await user.click(screen.getByRole('button', { name: 'נסה שוב' }));
+
+        expect(await screen.findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)')).toHaveValue('week');
     });
 });

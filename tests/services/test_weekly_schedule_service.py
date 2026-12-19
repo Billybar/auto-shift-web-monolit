@@ -3,9 +3,12 @@ import datetime
 import pytest
 
 from app.core.models import Assignment, ShiftDemand, WeeklyConstraint
-from app.core.enums import ConstraintType, ErrorCode
+from app.core.enums import ConstraintType, ErrorCode, WorkStreakScope
 from app.core.errors import AppError
-from app.services.weekly_schedule_service import calculate_historical_states, generate_weekly_schedule
+from app.services.weekly_schedule_service import (
+    _load_week_inputs, calculate_historical_states, check_weekly_schedule, generate_weekly_schedule,
+)
+from app.core import schemas
 from tests.factories import default_position, make_employee, make_location, make_position, make_shift
 
 SUNDAY = datetime.date(2026, 10, 25)
@@ -216,3 +219,55 @@ def test_auto_assign_respects_the_defaults_of_an_unsubmitted_week(db_session):
     result = generate_weekly_schedule(db_session, location.id, week)
 
     assert [(a.employee_id, a.date) for a in result.draft_assignments] == [(free.id, week)]
+
+
+def _six_days_last_week_then_six_this_week(db, scope):
+    """One employee worked the 6 days before SUNDAY; Sunday-Friday each need one morning."""
+    location = make_location(db)
+    location.rules.work_streak_scope = scope
+    general = default_position(location)
+    morning = make_shift(db, location, "בוקר", "07:00", "15:00")
+    employee = make_employee(db, location, [general], general)
+    for back in range(1, 7):
+        _worked(db, location, employee, morning, SUNDAY - datetime.timedelta(days=back))
+    for day in range(6):
+        db.add(ShiftDemand(shift_definition_id=morning.id, day_of_week=day, position_id=general.id, required_employees=1))
+    db.flush()
+    return location, employee, morning, general
+
+
+def test_rolling_streak_keeps_sunday_off_after_six_days_last_week(db_session):
+    location, _, _, _ = _six_days_last_week_then_six_this_week(db_session, WorkStreakScope.ROLLING)
+
+    result = generate_weekly_schedule(db_session, location.id, SUNDAY)
+
+    assert sorted(a.date for a in result.draft_assignments) == [SUNDAY + datetime.timedelta(days=d) for d in range(1, 6)]
+    assert [u.date for u in result.unfilled_slots] == [SUNDAY]
+
+
+def test_week_only_streak_ignores_last_week_in_auto_assign_and_check(db_session):
+    location, employee, morning, general = _six_days_last_week_then_six_this_week(db_session, WorkStreakScope.WEEK)
+
+    result = generate_weekly_schedule(db_session, location.id, SUNDAY)
+
+    assert sorted(a.date for a in result.draft_assignments) == [SUNDAY + datetime.timedelta(days=d) for d in range(6)]
+    assert result.unfilled_slots == []
+    board = [
+        schemas.AssignmentCreate(
+            employee_id=employee.id, shift_id=morning.id, date=SUNDAY + datetime.timedelta(days=d),
+            position_id=general.id,
+        )
+        for d in range(6)
+    ]
+    assert check_weekly_schedule(db_session, location.id, SUNDAY, board).violations == []
+
+
+def test_location_without_a_rules_row_uses_the_rolling_streak(db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    make_shift(db_session, location)
+    make_employee(db_session, location, [general], general)
+    location.rules = None
+    db_session.flush()
+
+    assert _load_week_inputs(db_session, location.id, SUNDAY).rules.work_streak_scope == WorkStreakScope.ROLLING

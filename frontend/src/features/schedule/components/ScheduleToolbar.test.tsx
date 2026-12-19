@@ -10,7 +10,7 @@ type Actions = NonNullable<ComponentProps<typeof ScheduleToolbar>['actions']>;
 const renderToolbar = (overrides: Partial<Actions> = {}) => {
     const actions: Actions = {
         isPublished: false, canTuneWeights: true, isGenerating: false, isChecking: false, isSaving: false, isUpdatingPublication: false,
-        onTuneWeights: vi.fn(), onAutoAssign: vi.fn(), onCheck: vi.fn(), onSave: vi.fn(), onPublish: vi.fn(), onUnpublish: vi.fn(),
+        onTuneWeights: vi.fn(), onOpenRules: vi.fn(), onAutoAssign: vi.fn(), onCheck: vi.fn(), onSave: vi.fn(), onPublish: vi.fn(), onUnpublish: vi.fn(),
         onOpenCopies: vi.fn(), copiesUsage: '1/2',
         ...overrides,
     };
@@ -33,5 +33,13 @@ describe('ScheduleToolbar saved copies', () => {
     it('waits for a running auto-assign or save', () => {
         renderToolbar({ isGenerating: true });
         expect(screen.getByRole('button', { name: 'עותקים (1/2)' })).toBeDisabled();
+    });
+});
+
+describe('ScheduleToolbar scheduling rules', () => {
+    it('opens the location rules', async () => {
+        const { onOpenRules } = renderToolbar();
+        await userEvent.click(screen.getByRole('button', { name: 'כללי שיבוץ' }));
+        expect(onOpenRules).toHaveBeenCalled();
     });
 });

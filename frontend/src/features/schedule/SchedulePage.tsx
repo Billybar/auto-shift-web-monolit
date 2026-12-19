@@ -33,6 +33,7 @@ import ExportToYalamModal from './components/ExportToYalamModal';
 import EmployeeSidebar from './EmployeeSidebar';
 import ScheduleGrid from './ScheduleGrid';
 import OptimizationWeightsModal from './OptimizationWeightsModal';
+import LocationRulesModal from './LocationRulesModal';
 import EmployeeSettingsModal from '@/features/employees/EmployeeSettingsModal';
 import EmployeeConstraintsModal from '@/features/constraints/components/EmployeeConstraintsModal';
 
@@ -53,6 +54,7 @@ export default function SchedulePage() {
     const demand = useWeeklyDemand(locationId, week.startDate);
     const publication = useSchedulePublication(locationId, week.startDate);
     const weights = useLocationWeights(locationId, !isEmployee);
+    const [isRulesOpen, setRulesOpen] = useState(false);
     // The board's shift order, which a scheduler changes from a shift's edit menu
     const shiftOrder = useShiftOrder(locationId, board.shifts);
     const shiftAppearance = useShiftAppearance(locationId);
@@ -265,6 +267,7 @@ export default function SchedulePage() {
                         isPublished: publication.isPublished,
                         canTuneWeights: !!weights.weights,
                         onTuneWeights: weights.open,
+                        onOpenRules: () => setRulesOpen(true),
                         onAutoAssign: autoAssign.run,
                         isGenerating: autoAssign.isGenerating,
                         onCheck: handleCheckSchedule,
@@ -419,6 +422,14 @@ export default function SchedulePage() {
                     onClose={weights.close}
                     isSubmitting={weights.isSaving}
                     error={weights.saveError}
+                />
+            )}
+
+            {!isEmployee && isRulesOpen && locationId && (
+                <LocationRulesModal
+                    locationId={locationId}
+                    onClose={() => setRulesOpen(false)}
+                    onSaved={scheduleCheck.clear}
                 />
             )}
         </div>

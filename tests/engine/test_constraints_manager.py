@@ -1,9 +1,11 @@
 import pytest
 from ortools.sat.python import cp_model
+from app.core import shift_timing
 from app.engine.constraints_manager import ConstraintManager
-from app.core.enums import ConstraintType
+from app.core.enums import ConstraintType, WorkStreakScope
 from app.core.models import Employee, ShiftDefinition, LocationWeights
 from app.engine.employee_history import EmployeeHistoricalState
+from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput
 from app.core.models import EmployeeSettings
 from tests.engine.helpers import QUIET, constraint, shift, solve, worked
 
@@ -280,6 +282,60 @@ def test_max_streak_and_history(basic_setup):
     status = solver.Solve(model)
 
     assert status == cp_model.INFEASIBLE, "Solver should return INFEASIBLE when max streak (including history) is exceeded."
+
+
+WEEK_ONLY = LocationRulesInput(work_streak_scope=WorkStreakScope.WEEK)
+STREAK_SHIFTS = [shift(1, "07:00", "15:00")]
+
+
+def _one_worker(max_shifts: int = 7):
+    employees = [Employee(id=1, is_active=True)]
+    settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=0, max_shifts_per_week=max_shifts)}
+    return employees, settings
+
+
+def _streak_week(rules, history_streak, days):
+    employees, settings = _one_worker()
+    return solve(
+        employees, STREAK_SHIFTS, {(1, d): 1 for d in days}, weights=LocationWeights(**QUIET),
+        settings=settings, states={1: EmployeeHistoricalState(employee_id=1, history_streak=history_streak)},
+        rules=rules,
+    )
+
+
+def test_rolling_streak_takes_the_first_day_off_after_six_days_last_week():
+    result = _streak_week(None, 6, range(6))
+
+    assert result.status == "OPTIMAL"
+    assert sorted(a.day_idx for a in result.assignments) == [1, 2, 3, 4, 5]
+
+
+def test_week_only_streak_ignores_last_week():
+    result = _streak_week(WEEK_ONLY, 6, range(6))
+
+    assert result.status == "OPTIMAL"
+    assert sorted(a.day_idx for a in result.assignments) == [0, 1, 2, 3, 4, 5]
+
+
+def test_week_only_streak_still_forbids_seven_days_in_the_week():
+    result = _streak_week(WEEK_ONLY, 0, range(7))
+
+    assert result.status == "OPTIMAL"
+    assert worked(result, 1) == shift_timing.MAX_WORK_STREAK
+
+
+def test_week_only_streak_keeps_a_frozen_week_without_a_day_off():
+    employees, settings = _one_worker()
+    board = tuple(EngineAssignment(employee_id=1, shift_id=1, position_id=1, day_idx=d) for d in range(7))
+
+    result = solve(
+        employees, STREAK_SHIFTS, {(1, d): 1 for d in range(7)}, weights=LocationWeights(**QUIET),
+        settings=settings, states={1: EmployeeHistoricalState(employee_id=1, history_streak=6)},
+        freeze=FreezeInput(board=board, employee_ids=frozenset({1})), rules=WEEK_ONLY,
+    )
+
+    assert result.status == "OPTIMAL"
+    assert set(result.assignments) == set(board)
 
 
 # ============================================

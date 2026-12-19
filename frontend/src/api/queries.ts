@@ -10,7 +10,7 @@ import { getConstraintGroups } from './constraintGroups';
 import { getConstraintSubmissionStatus, getDefaultConstraints, getEmployeeConstraints } from './constraints';
 import { getDemoStatus } from './demo';
 import { getEmployeesByLocation } from './employees';
-import { getAllowedLocations, getDemandTemplate } from './locations';
+import { getAllowedLocations, getDemandTemplate, getLocationRules } from './locations';
 import { getPositions } from './positions';
 import { getShiftDefinitions } from './shiftDefinitions';
 import type { User } from '@/types';
@@ -75,6 +75,13 @@ export const employeesQuery = (locationId: number | null) => queryOptions({
 export const demandTemplateQuery = (locationId: number | null) => queryOptions({
     queryKey: ['demandTemplate', locationId],
     queryFn: () => getDemandTemplate(locationId!),
+    enabled: !!locationId,
+});
+
+/** The location's hard scheduling rules: edited in site settings and in a modal on the schedule page. */
+export const locationRulesQuery = (locationId: number | null) => queryOptions({
+    queryKey: ['locationRules', locationId],
+    queryFn: () => getLocationRules(locationId!),
     enabled: !!locationId,
 });
 

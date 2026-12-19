@@ -3,8 +3,8 @@ from typing import Optional, Sequence
 
 from app.api.dependencies import get_current_scheduler_user, get_current_user
 from app.core.models import (
-    Client, Employee, EmployeePosition, EmployeeSettings, Location, LocationWeights, Organization, Position,
-    ShiftDefinition, User,
+    Client, Employee, EmployeePosition, EmployeeSettings, Location, LocationRules, LocationWeights, Organization,
+    Position, ShiftDefinition, User,
 )
 from app.services.constraint_group_service import create_group_for
 from app.services.position_service import new_default_position
@@ -31,7 +31,7 @@ def login_as(app, user: User) -> None:
 
 def make_location(db, name: str = "Loc", client: Optional[Client] = None) -> Location:
     """
-    A location with its default role ('כללי') and default weights, like POST /api/locations.
+    A location with its default role ('כללי'), default weights and default rules, like POST /api/locations.
     It gets its own organization and client unless `client` is given.
     """
     if client is None:
@@ -41,7 +41,10 @@ def make_location(db, name: str = "Loc", client: Optional[Client] = None) -> Loc
         client = Client(name=f"{name} Client", organization_id=org.id)
         db.add(client)
         db.flush()
-    location = Location(name=name, client_id=client.id, weights=LocationWeights(), positions=[new_default_position()])
+    location = Location(
+        name=name, client_id=client.id, weights=LocationWeights(), rules=LocationRules(),
+        positions=[new_default_position()],
+    )
     db.add(location)
     db.flush()
     return location

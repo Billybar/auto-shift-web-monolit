@@ -21,7 +21,7 @@ from app.core.enums import ConstraintType, RoleEnum, SoftPreference
 from app.core.models import (
     Assignment, Client, ConstraintGroup, Employee, EmployeeDefaultConstraint, EmployeePosition, EmployeeSettings,
     ExternalAccount,
-    Location, LocationWeights,
+    Location, LocationRules, LocationWeights,
     Organization, Position, ScheduleCopy, ScheduleWeek, ShiftDefinition, ShiftDemand, ShiftDemandOverride, User, WeeklyConstraint,
     WeeklyNote, YalamPostLink, user_clients_association, user_locations_association,
 )
@@ -158,7 +158,8 @@ def create_sandbox(db: Session) -> User:
     general = position_service.new_default_position()
     supervisor = Position(name='אחמ"ש', color="F59E0B", sort_order=1, is_active=True)
     location = Location(
-        name="סניף ראשי", client=client, weights=LocationWeights(), positions=[general, supervisor],
+        name="סניף ראשי", client=client, weights=LocationWeights(), rules=LocationRules(),
+        positions=[general, supervisor],
     )
     db.add_all([org, client, location])
     db.flush()
@@ -314,7 +315,7 @@ def delete_sandbox(db: Session, org_id: int) -> None:
     for model in (ShiftDemandOverride, ShiftDemand):
         db.execute(delete(model).where(model.shift_definition_id.in_(shift_ids)))
     db.execute(delete(YalamPostLink).where(YalamPostLink.location_id.in_(location_ids)))
-    for model in (ShiftDefinition, ConstraintGroup, Position, LocationWeights):
+    for model in (ShiftDefinition, ConstraintGroup, Position, LocationWeights, LocationRules):
         db.execute(delete(model).where(model.location_id.in_(location_ids)))
     db.execute(delete(Location).where(Location.id.in_(location_ids)))
     db.execute(delete(Client).where(Client.id.in_(client_ids)))

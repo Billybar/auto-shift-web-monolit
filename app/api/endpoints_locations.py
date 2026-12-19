@@ -63,12 +63,13 @@ def create_location(
             detail="Client not found. Cannot create location."
         )
 
-    # Create the new location with its default optimization weights (column defaults fill the values)
-    # and its default role, so employees and demand have a role from the start
+    # Create the new location with its default optimization weights and scheduling rules (column
+    # defaults fill the values) and its default role, so employees and demand have a role from the start
     db_location = models.Location(
         name=location_in.name,
         client_id=location_in.client_id,
         weights=models.LocationWeights(),
+        rules=models.LocationRules(),
         positions=[position_service.new_default_position()],
     )
 
@@ -158,6 +159,56 @@ def get_location_weights(
         )
 
     return weights
+
+
+# -------
+# ----- Scheduling rules (hard rules per location) ------
+
+def _rules_row(db: Session, location_id: int) -> "models.LocationRules | None":
+    return db.execute(
+        select(models.LocationRules).where(models.LocationRules.location_id == location_id)
+    ).scalar_one_or_none()
+
+
+@router.get("/{location_id}/rules", response_model=schemas.LocationRulesResponse)
+def get_location_rules(
+        location_id: int,
+        db: Session = Depends(get_db),
+        current_user: models.User = Depends(get_current_scheduler_user),
+):
+    """
+    Retrieve the location's hard scheduling rules.
+    A location with no saved row gets the defaults (id null), which are what the engine applies to it.
+    """
+    ensure_location_access(db, current_user, location_id)
+    rules = _rules_row(db, location_id)
+    if rules is None:
+        return schemas.LocationRulesResponse(location_id=location_id, **schemas.LocationRulesBase().model_dump())
+    return rules
+
+
+@router.put("/{location_id}/rules", response_model=schemas.LocationRulesResponse)
+def update_location_rules(
+        location_id: int,
+        rules_in: schemas.LocationRulesUpdate,
+        db: Session = Depends(get_db),
+        current_user: models.User = Depends(get_current_scheduler_user),
+):
+    """
+    Update the location's hard scheduling rules (upsert). Only the fields sent change.
+    Saved schedules are not touched; the next auto-assign and schedule check use the new rules.
+    """
+    ensure_location_access(db, current_user, location_id)
+    rules = _rules_row(db, location_id)
+    if rules is None:
+        rules = models.LocationRules(location_id=location_id, **rules_in.model_dump())
+        db.add(rules)
+    else:
+        for key, value in rules_in.model_dump(exclude_unset=True).items():
+            setattr(rules, key, value)
+    db.commit()
+    db.refresh(rules)
+    return rules
 
 
 # -------

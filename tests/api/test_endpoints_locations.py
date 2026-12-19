@@ -1,6 +1,7 @@
 # tests/test_endpoints_locations.py
 from app.api.dependencies import get_current_user, get_current_admin_user, get_current_scheduler_user
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS
+from app.core.enums import WorkStreakScope
 from app.core.models import User, Organization, Client, Location, LocationWeights
 from app.core.schemas import LocationWeightsBase
 from main import app
@@ -85,6 +86,9 @@ def test_create_location_as_admin(client, db_session):
     weights = response.json()["weights"]
     assert weights is not None
     assert {key: weights[key] for key in DEFAULT_LOCATION_WEIGHTS} == DEFAULT_LOCATION_WEIGHTS
+    # ... and a scheduling-rules row with today's behaviour
+    rules = db_session.get(Location, response.json()["id"]).rules
+    assert rules is not None and rules.work_streak_scope == WorkStreakScope.ROLLING
 
 
 def test_create_location_invalid_client(client, db_session):
@@ -338,3 +342,122 @@ def test_employee_own_location_does_not_cover_its_weights(client, db_session):
 
     assert [loc["name"] for loc in listing.json()] == ["Own"]
     assert weights.status_code == 404
+
+
+# ==========================================
+# Scheduling rules
+# ==========================================
+
+
+def test_rules_get_returns_the_saved_row(client, db_session):
+    location = make_location(db_session)
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    response = client.get(f"/api/locations/{location.id}/rules")
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["location_id"] == location.id and body["id"] == location.rules.id
+    assert body["work_streak_scope"] == "rolling"
+
+
+def test_rules_get_without_a_row_returns_the_defaults(client, db_session):
+    location = make_location(db_session)
+    location.rules = None
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    response = client.get(f"/api/locations/{location.id}/rules")
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == {"id": None, "location_id": location.id, "work_streak_scope": "rolling"}
+
+
+def test_rules_put_updates_the_row(client, db_session):
+    location = make_location(db_session)
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    response = client.put(f"/api/locations/{location.id}/rules", json={"work_streak_scope": "week"})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["work_streak_scope"] == "week"
+    db_session.expire_all()
+    assert db_session.get(Location, location.id).rules.work_streak_scope == WorkStreakScope.WEEK
+
+
+def test_rules_put_creates_a_missing_row(client, db_session):
+    location = make_location(db_session)
+    location.rules = None
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    response = client.put(f"/api/locations/{location.id}/rules", json={"work_streak_scope": "week"})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["id"] is not None
+    db_session.expire_all()
+    assert db_session.get(Location, location.id).rules.work_streak_scope == WorkStreakScope.WEEK
+
+
+def test_rules_put_with_an_empty_body_changes_nothing(client, db_session):
+    location = make_location(db_session)
+    location.rules.work_streak_scope = WorkStreakScope.WEEK
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    response = client.put(f"/api/locations/{location.id}/rules", json={})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["work_streak_scope"] == "week"
+
+
+def test_rules_put_rejects_an_unknown_scope_and_null(client, db_session):
+    location = make_location(db_session)
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    unknown = client.put(f"/api/locations/{location.id}/rules", json={"work_streak_scope": "fortnight"})
+    null = client.put(f"/api/locations/{location.id}/rules", json={"work_streak_scope": None})
+    app.dependency_overrides.clear()
+
+    assert unknown.status_code == 422
+    assert null.status_code == 422
+
+
+def test_rules_out_of_scope_answer_404(client, db_session):
+    own = make_location(db_session, "Own")
+    other = make_location(db_session, "Other")
+    db_session.commit()
+    login_as(app, scheduler_user([own]))
+
+    read = client.get(f"/api/locations/{other.id}/rules")
+    write = client.put(f"/api/locations/{other.id}/rules", json={"work_streak_scope": "week"})
+    missing = client.get("/api/locations/9999/rules")
+    app.dependency_overrides.clear()
+
+    assert (read.status_code, read.json()["detail"]) == (404, "Location not found or access denied")
+    assert write.status_code == 404
+    assert missing.status_code == 404
+    db_session.expire_all()
+    assert db_session.get(Location, other.id).rules.work_streak_scope == WorkStreakScope.ROLLING
+
+
+def test_rules_are_refused_to_employees(client, db_session):
+    own = make_location(db_session, "Own")
+    user = employee_user(db_session, make_employee(db_session, own))
+    db_session.commit()
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    read = client.get(f"/api/locations/{own.id}/rules")
+    write = client.put(f"/api/locations/{own.id}/rules", json={"work_streak_scope": "week"})
+    app.dependency_overrides.clear()
+
+    assert read.status_code == 403
+    assert write.status_code == 403

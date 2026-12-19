@@ -488,6 +488,16 @@ export interface DemandTemplate {
     cells: DemandTemplateCell[]; // only cells above 0
 }
 
+// Whether "at most 6 work days in a row" counts the end of the previous week (rolling) or only this week
+export type WorkStreakScope = 'rolling' | 'week';
+
+// A location's hard scheduling rules (LocationRulesResponse). id is null until the location saves them
+export interface LocationRules {
+    id: number | null;
+    location_id: number;
+    work_streak_scope: WorkStreakScope;
+}
+
 export interface LocationWeights {
     id?: number;
     location_id?: number;
@@ -660,7 +670,8 @@ export type ScheduleViolation = { employee_id: number; cells: ScheduleCell[] } &
     | { code: 'two_shifts_same_day'; date: string }
     // Negative when the shifts overlap; from_previous_week: counted from last week's last shift
     | { code: 'short_rest'; rest_minutes: number; from_previous_week: boolean }
-    | { code: 'work_streak'; days: number; limit: number }
+    // from_previous_week: the run began last week (only when the location counts last week)
+    | { code: 'work_streak'; days: number; limit: number; from_previous_week?: boolean }
     | { code: 'cannot_work'; shift_id: number; date: string }
     | { code: 'must_work_missed'; shift_ids: number[]; date: string }
     | { code: 'max_shifts'; count: number; limit: number }

@@ -8,7 +8,7 @@ from ortools.sat.python import cp_model
 from app.core.enums import ConstraintType
 from app.engine.constraints_manager import ConstraintManager
 from app.engine.coverage import CoverageModel, EngineShortage
-from app.engine.inputs import EngineAssignment, FreezeInput, WeeklyConstraintInput
+from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.weights import resolve_weights
 
 logger = logging.getLogger(__name__)
@@ -109,6 +109,7 @@ class ShiftOptimizer:
         max_time_seconds: float = 60.0,
         num_workers: int = 8,
         freeze: Optional[FreezeInput] = None,
+        rules: Optional[LocationRulesInput] = None,
     ):
         """
         :param shifts: ShiftDefinitions with valid hours, in any order (the rules read each shift's hours)
@@ -118,6 +119,7 @@ class ShiftOptimizer:
         :param weekly_constraints: the employees' marks. must_work means one of the mark's shifts;
             prefer_to is a soft wish for one of them
         :param freeze: the parts of the current board to leave as they are; None when nothing is frozen
+        :param rules: the location's hard rules; None means the defaults
         """
         self.employees = [e for e in employees if getattr(e, 'is_active', True)]
         self.shifts = shifts
@@ -130,6 +132,7 @@ class ShiftOptimizer:
         self.max_time_seconds = max_time_seconds
         self.num_workers = num_workers
         self.freeze = freeze
+        self.rules = rules
 
     def _eligible(self, employee_id: int, day_idx: int, shift_id: int) -> bool:
         """True when the employee holds a role this shift needs on this day."""
@@ -209,7 +212,7 @@ class ShiftOptimizer:
         )
         manager = ConstraintManager(
             model, shift_vars, staffable, self.shifts, self.weights,
-            num_days=self.num_days, min_shift_caps=caps, freeze=self.freeze,
+            num_days=self.num_days, min_shift_caps=caps, freeze=self.freeze, rules=self.rules,
         )
         penalty_terms = manager.apply_all_constraints(employee_settings, employee_states, constraints)
         penalty_terms += coverage.secondary_terms(

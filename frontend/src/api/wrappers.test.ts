@@ -122,6 +122,8 @@ const ROWS: [string, () => Promise<unknown>, Method, unknown[]][] = [
 
     ['locations.getLocationWeights', () => locations.getLocationWeights(5), 'get', ['/api/locations/5/weights']],
     ['locations.updateLocationWeights', () => locations.updateLocationWeights(5, BODY), 'put', ['/api/locations/5/weights', BODY]],
+    ['locations.getLocationRules', () => locations.getLocationRules(5), 'get', ['/api/locations/5/rules']],
+    ['locations.updateLocationRules', () => locations.updateLocationRules(5, BODY), 'put', ['/api/locations/5/rules', BODY]],
     ['locations.getDemandTemplate', () => locations.getDemandTemplate(5), 'get', ['/api/locations/5/demand-template']],
     ['locations.updateDemandTemplate', () => locations.updateDemandTemplate(5, []), 'put',
         ['/api/locations/5/demand-template', { cells: [] }]],

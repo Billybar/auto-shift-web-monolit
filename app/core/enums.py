@@ -45,6 +45,13 @@ class DoubleShiftPreference(str, enum.Enum):
     NORMAL = "normal"
     DONT_CARE = "dont_care"
 
+# Which days a location's "at most MAX_WORK_STREAK days in a row" rule counts (LocationRules):
+# ROLLING (the default) carries over the trailing streak from the end of the previous week; WEEK
+# counts only the days of the scheduled week (Sun-Sat), ignoring last week
+class WorkStreakScope(str, enum.Enum):
+    ROLLING = "rolling"
+    WEEK = "week"
+
 # Define allowed external sources
 class ConstraintSource(str, enum.Enum):
     YALAM = "yalam"

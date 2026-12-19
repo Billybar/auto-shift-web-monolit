@@ -1,5 +1,5 @@
 // src/features/schedule/components/ScheduleToolbar.tsx
-import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload, Lock, Copy } from 'lucide-react';
+import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload, Lock, Copy, ListChecks } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import IconButton from '@/components/ui/IconButton';
@@ -9,6 +9,8 @@ interface ScheduleActions {
     // The weights loaded, so the tuning modal can open
     canTuneWeights: boolean;
     onTuneWeights: () => void;
+    // The location's hard rules (the site settings' "כללי שיבוץ"), in a modal
+    onOpenRules: () => void;
     onAutoAssign: () => void;
     isGenerating: boolean;
     onCheck: () => void;
@@ -104,6 +106,7 @@ function ActionButtons({
     isPublished,
     canTuneWeights,
     onTuneWeights,
+    onOpenRules,
     onAutoAssign,
     isGenerating,
     onCheck,
@@ -126,6 +129,11 @@ function ActionButtons({
             >
                 <Settings size={18} />
                 כיוונון השיבוץ
+            </Button>
+
+            <Button onClick={onOpenRules} variant="outline" title="כללים קשיחים של האתר, כמו בהגדרות האתר">
+                <ListChecks size={18} />
+                כללי שיבוץ
             </Button>
 
             <Button onClick={onAutoAssign} loading={isGenerating}>

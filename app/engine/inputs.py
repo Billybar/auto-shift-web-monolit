@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Dict, FrozenSet, Tuple
 
-from app.core.enums import ConstraintType
+from app.core.enums import ConstraintType, WorkStreakScope
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,22 @@ class WeeklyConstraintInput:
     day_idx: int
     shift_ids: Tuple[int, ...]
     type: ConstraintType
+
+
+@dataclass(frozen=True)
+class LocationRulesInput:
+    """
+    The location's hard scheduling rules (LocationRules). Each default is the engine's behaviour
+    before the rule existed. The solver and the schedule checker must get the same instance.
+    """
+    # ROLLING: the MAX_WORK_STREAK limit carries over the trailing streak of the previous week;
+    # WEEK: it counts only the scheduled week's days
+    work_streak_scope: WorkStreakScope = WorkStreakScope.ROLLING
+
+    @property
+    def streak_counts_history(self) -> bool:
+        """True when the previous week's trailing streak counts toward the work-streak limit."""
+        return self.work_streak_scope == WorkStreakScope.ROLLING
 
 
 @dataclass(frozen=True)

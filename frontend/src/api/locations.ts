@@ -1,7 +1,7 @@
 // src/api/locations.ts
 import { apiClient } from './client';
 import { UserRole } from '@/types';
-import type { DemandTemplate, DemandTemplateCell, LocationData, LocationWeights, YalamUnit } from '@/types';
+import type { DemandTemplate, DemandTemplateCell, LocationData, LocationRules, LocationWeights, YalamUnit } from '@/types';
 
 /**
  * The locations the user can pick in the header. Staff get the server's scoped list (it includes the
@@ -29,6 +29,24 @@ export const getLocationWeights = async (locationId: number): Promise<LocationWe
  */
 export const updateLocationWeights = async (locationId: number, weights: LocationWeights): Promise<LocationWeights> => {
     const response = await apiClient.put(`/api/locations/${locationId}/weights`, weights);
+    return response.data;
+};
+
+/**
+ * The location's hard scheduling rules (the defaults, with id null, when it never saved them).
+ */
+export const getLocationRules = async (locationId: number): Promise<LocationRules> => {
+    const response = await apiClient.get<LocationRules>(`/api/locations/${locationId}/rules`);
+    return response.data;
+};
+
+/**
+ * Update the location's hard scheduling rules; only the rules sent change.
+ */
+export const updateLocationRules = async (
+    locationId: number, rules: Partial<Pick<LocationRules, 'work_streak_scope'>>,
+): Promise<LocationRules> => {
+    const response = await apiClient.put<LocationRules>(`/api/locations/${locationId}/rules`, rules);
     return response.data;
 };
 

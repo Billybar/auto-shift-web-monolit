@@ -4,7 +4,7 @@ from app.core import shift_timing
 from app.core.constants import PERSONAL_WEIGHTS
 from app.core.enums import ConstraintType, DoubleShiftPreference, ShiftCategory
 from app.engine.employee_history import EmployeeHistoricalState
-from app.engine.inputs import FreezeInput, WeeklyConstraintInput
+from app.engine.inputs import FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.weights import personal_weight, resolve_weights
 from typing import List, Dict, Optional, Sequence, Tuple
 
@@ -31,12 +31,14 @@ class ConstraintManager:
     def __init__(
         self, model, shift_vars, employees, shifts, weights, num_days=7,
         min_shift_caps: Optional[Dict[int, int]] = None, freeze: Optional[FreezeInput] = None,
+        rules: Optional[LocationRulesInput] = None,
     ):
         """
         :param shifts: ShiftDefinitions with valid hours (raises InvalidShiftHours otherwise)
         :param min_shift_caps: employee_id -> the most shifts the employee can work this week;
             the hard weekly minimum is lowered to it so it can't make the model infeasible.
         :param freeze: the frozen parts of the board; None when nothing is frozen
+        :param rules: the location's hard rules; None means the defaults (the behaviour before them)
         """
         self.model = model
         self.shift_vars = shift_vars
@@ -47,6 +49,7 @@ class ConstraintManager:
         self.min_shift_caps = min_shift_caps or {}
         self.has_freeze = freeze is not None
         self.freeze = freeze or FreezeInput()
+        self.rules = rules or LocationRulesInput()
         self.frozen_per_day = Counter((e, d) for e, d, _ in self.freeze.cards)
         # What a run with a freeze falls short of; the solver keeps them as low as possible
         self.min_shifts_slack: Dict[int, object] = {}
@@ -250,7 +253,8 @@ class ConstraintManager:
                 if rest < shift_timing.MIN_REST and (emp.id, d, shift_id) not in self.freeze.cards:
                     self.model.Add(self.shift_vars[(emp.id, d, shift_id)] == 0)
 
-        # 6. Max Work Streak (at most MAX_WORK_STREAK days in a row, considering history)
+        # 6. Max Work Streak (at most MAX_WORK_STREAK days in a row). The previous week's trailing
+        # streak counts only when the location's rules say so (work_streak_scope ROLLING)
         for emp in self.employees:
             work_days_vars = []
             for d in range(self.num_days):
@@ -263,7 +267,7 @@ class ConstraintManager:
                 work_days_vars.append(is_working_day)
 
             state = employee_states.get(emp.id)
-            streak = state.history_streak if state else 0
+            streak = state.history_streak if (state and self.rules.streak_counts_history) else 0
 
             run = shift_timing.MAX_WORK_STREAK + 1
             if streak > 0:

@@ -7,6 +7,7 @@ import { useAppLocation } from '@/context/useAppLocation';
 import { usePositions } from '@/features/positions/hooks/usePositions';
 import ConstraintGroupsManager from './ConstraintGroupsManager';
 import DemandTemplateEditor from './DemandTemplateEditor';
+import LocationRulesEditor from './LocationRulesEditor';
 import PositionsManager from './PositionsManager';
 
 const TAB_TRIGGER_CLASS =
@@ -14,8 +15,8 @@ const TAB_TRIGGER_CLASS =
     'hover:text-slate-900 data-[state=active]:border-blue-600 data-[state=active]:text-blue-700';
 
 /**
- * Site settings (הגדרות אתר): the location's roles, its weekly demand template, and the rows of
- * its constraints board.
+ * Site settings (הגדרות אתר): the location's roles, its weekly demand template, the rows of its
+ * constraints board, and its hard scheduling rules (also reachable from the schedule page).
  */
 export default function LocationSettingsPage() {
     const { selectedLocationId } = useAppLocation();
@@ -45,6 +46,7 @@ export default function LocationSettingsPage() {
                     <Tabs.Trigger value="positions" className={TAB_TRIGGER_CLASS}>תפקידים</Tabs.Trigger>
                     <Tabs.Trigger value="template" className={TAB_TRIGGER_CLASS}>תקן שבועי</Tabs.Trigger>
                     <Tabs.Trigger value="constraint-rows" className={TAB_TRIGGER_CLASS}>שורות בלוח האילוצים</Tabs.Trigger>
+                    <Tabs.Trigger value="rules" className={TAB_TRIGGER_CLASS}>כללי שיבוץ</Tabs.Trigger>
                 </Tabs.List>
                 <Tabs.Content value="positions" className="focus:outline-none">
                     <PositionsManager locationId={locationId} positions={positions} />
@@ -59,6 +61,9 @@ export default function LocationSettingsPage() {
                 </Tabs.Content>
                 <Tabs.Content value="constraint-rows" className="focus:outline-none">
                     <ConstraintGroupsManager locationId={locationId} />
+                </Tabs.Content>
+                <Tabs.Content value="rules" className="focus:outline-none">
+                    <LocationRulesEditor locationId={locationId} />
                 </Tabs.Content>
             </Tabs.Root>
         </div>

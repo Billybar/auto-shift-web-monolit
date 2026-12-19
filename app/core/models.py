@@ -11,6 +11,7 @@ from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR,
 from app.core.database import Base
 from app.core.enums import (
     ConstraintSource, ConstraintType, DoubleShiftPreference, RoleEnum, ShiftCategory, SoftPreference,
+    WorkStreakScope,
 )
 
 
@@ -81,6 +82,10 @@ class Location(Base):
     # Weights are owned by the location: deleting the location deletes its weights row
     weights: Mapped[Optional["LocationWeights"]] = relationship(
         "LocationWeights", back_populates="location", uselist=False, cascade="all, delete-orphan"
+    )
+    # The location's hard scheduling rules (one row), owned like the weights
+    rules: Mapped[Optional["LocationRules"]] = relationship(
+        "LocationRules", back_populates="location", uselist=False, cascade="all, delete-orphan"
     )
 
 
@@ -282,6 +287,33 @@ class LocationWeights(Base):
     )
 
     location: Mapped["Location"] = relationship("Location", back_populates="weights")
+
+
+_WORK_STREAK_SCOPE_TYPE = Enum(
+    WorkStreakScope, name="workstreakscope", values_callable=lambda obj: [e.value for e in obj],
+)
+
+
+class LocationRules(Base):
+    """A location's hard scheduling rules (one row per location, unlike the soft `LocationWeights`).
+
+    Each column is one rule. Its default must equal the engine's behaviour before the rule existed,
+    so a location that never opened the rules screen (or has no row) schedules exactly as before.
+    The engine reads them as `LocationRulesInput` (app/engine/inputs.py), and the schedule checker
+    must read the same input.
+    """
+    __tablename__ = "location_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    location_id: Mapped[int] = mapped_column(Integer, ForeignKey("locations.id"), unique=True)
+
+    # Whether the MAX_WORK_STREAK limit counts the trailing days of the previous week
+    work_streak_scope: Mapped[WorkStreakScope] = mapped_column(
+        _WORK_STREAK_SCOPE_TYPE, default=WorkStreakScope.ROLLING, server_default=WorkStreakScope.ROLLING.value,
+        nullable=False,
+    )
+
+    location: Mapped["Location"] = relationship("Location", back_populates="rules")
 
 
 class Employee(Base):

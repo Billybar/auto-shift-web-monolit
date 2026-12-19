@@ -12,7 +12,7 @@ from app.core.constants import DEFAULT_LOCATION_WEIGHTS
 from app.core.enums import ErrorCode, ShiftCategory
 from app.core.errors import AppError
 from app.engine.employee_history import EmployeeHistoricalState
-from app.engine.inputs import EngineAssignment, FreezeInput, WeeklyConstraintInput
+from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.schedule_checker import CheckIssue, Placement, check_schedule
 from app.engine.solver import ShiftOptimizer
 from app.services import assignment_sync_service, default_constraints_service, shift_demand_service
@@ -113,6 +113,8 @@ class WeekInputs:
     settings: Dict[int, models.EmployeeSettings]
     weekly_constraints: List[WeeklyConstraintInput]
     states: Dict[int, EmployeeHistoricalState]
+    # The location's hard rules; the solver and the checker both read this one
+    rules: LocationRulesInput
 
 
 def _load_week_inputs(
@@ -200,6 +202,8 @@ def _load_week_inputs(
         logger.warning(f"No weights row for location {location_id}, using the default weights")
         weights = models.LocationWeights(location_id=location_id, **DEFAULT_LOCATION_WEIGHTS)
 
+    rules = _location_rules(db, location_id)
+
     emp_settings_dict = {emp.id: emp.settings for emp in employees if emp.settings is not None}
 
     # --- Weekly Constraints (employee requests/blocks), as day indexes (0-6) for OR-Tools ---
@@ -237,7 +241,18 @@ def _load_week_inputs(
         settings=emp_settings_dict,
         weekly_constraints=weekly_constraints,
         states=employee_states_dict,
+        rules=rules,
     )
+
+
+def _location_rules(db: Session, location_id: int) -> LocationRulesInput:
+    """The location's hard rules as the engine's input; the defaults when it has no row."""
+    row = db.execute(
+        select(models.LocationRules).where(models.LocationRules.location_id == location_id)
+    ).scalar_one_or_none()
+    if row is None:
+        return LocationRulesInput()
+    return LocationRulesInput(work_streak_scope=row.work_streak_scope)
 
 
 def validate_board(
@@ -311,6 +326,7 @@ def generate_weekly_schedule(
         max_time_seconds=config.SOLVER_MAX_SECONDS,
         num_workers=config.SOLVER_NUM_WORKERS,
         freeze=frozen,
+        rules=inputs.rules,
     )
     result = optimizer.solve(inputs.settings, inputs.states)
     logger.info(
@@ -438,6 +454,7 @@ def check_weekly_schedule(
         employee_states=inputs.states,
         active_employee_ids=[e.id for e in inputs.employees if e.is_active and e.location_id == location_id],
         num_days=NUM_DAYS,
+        rules=inputs.rules,
     )
     return schemas.ScheduleCheckResponse(
         violations=[_violation_adapter.validate_python(_issue_payload(v, start_date)) for v in result.violations],

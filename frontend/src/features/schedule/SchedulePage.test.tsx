@@ -10,7 +10,7 @@ import { getYalamPostLinks, previewYalamExport } from '@/api/yalamExport';
 import { getConstraintSubmissionStatus, getDefaultConstraints, getEmployeeConstraints } from '@/api/constraints';
 import { getEmployeesByLocation } from '@/api/employees';
 import { logError } from '@/api/errors';
-import { getLocationWeights, updateLocationWeights } from '@/api/locations';
+import { getLocationRules, getLocationWeights, updateLocationRules, updateLocationWeights } from '@/api/locations';
 import { getPositions } from '@/api/positions';
 import { getScheduleCopies, loadScheduleCopy } from '@/api/scheduleCopies';
 import { getShiftDefinitions, getWeeklyDemand, updateShiftDefinition } from '@/api/shiftDefinitions';
@@ -50,6 +50,8 @@ vi.mock('@/api/locations', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/locations')>()),
     getLocationWeights: vi.fn(),
     updateLocationWeights: vi.fn(),
+    getLocationRules: vi.fn(),
+    updateLocationRules: vi.fn(),
 }));
 vi.mock('@/api/constraints', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/constraints')>()),
@@ -117,6 +119,10 @@ describe('SchedulePage', () => {
         vi.mocked(getWeeklyDemand).mockResolvedValue([]);
         vi.mocked(getLocationWeights).mockResolvedValue(WEIGHTS);
         vi.mocked(updateLocationWeights).mockImplementation(async (_location, weights) => weights);
+        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: LOCATION, work_streak_scope: 'rolling' });
+        vi.mocked(updateLocationRules).mockImplementation(async (location, rules) => ({
+            id: 1, location_id: location, work_streak_scope: rules.work_streak_scope ?? 'rolling',
+        }));
         vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
         vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: DANA.id, constraints: [] });
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(MORNING.id, { location_id: LOCATION })]);
@@ -583,6 +589,69 @@ describe('SchedulePage', () => {
 
             expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
             expect(updateLocationWeights).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('the scheduling rules dialog', () => {
+        const openRules = async (user: ReturnType<typeof renderPage>['user']) => {
+            await user.click(await screen.findByRole('button', { name: 'כללי שיבוץ' }));
+            const dialog = await screen.findByRole('dialog', { name: 'כללי שיבוץ' });
+            await within(dialog).findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)');
+            return dialog;
+        };
+
+        it('saves the rules and drops the last check, which may no longer match them', async () => {
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS] });
+            const { user } = renderPage();
+            await user.click(await screen.findByRole('button', { name: 'בדיקת סידור' }));
+            const checkTitle = await screen.findByText('נמצאו 1 הפרות של כללים קשיחים');
+
+            const dialog = await openRules(user);
+            const save = within(dialog).getByRole('button', { name: 'שמירה' });
+            expect(save).toBeDisabled();
+            await user.selectOptions(within(dialog).getByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)'), 'week');
+            await user.click(save);
+
+            await waitFor(() => expect(notify.success).toHaveBeenCalledWith('כללי השיבוץ נשמרו'));
+            expect(updateLocationRules).toHaveBeenCalledWith(LOCATION, { work_streak_scope: 'week' });
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            expect(checkTitle).not.toBeInTheDocument();
+        });
+
+        it('keeps the dialog open with the reason when the save fails', async () => {
+            vi.mocked(updateLocationRules).mockRejectedValue(apiError(500));
+            const { user } = renderPage();
+
+            const dialog = await openRules(user);
+            await user.selectOptions(within(dialog).getByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)'), 'week');
+            await user.click(within(dialog).getByRole('button', { name: 'שמירה' }));
+
+            expect(await within(dialog).findByText('שמירת כללי השיבוץ נכשלה')).toBeInTheDocument();
+            expect(notify.success).not.toHaveBeenCalled();
+        });
+
+        it('closes without saving on cancel', async () => {
+            const { user } = renderPage();
+
+            const dialog = await openRules(user);
+            await user.selectOptions(within(dialog).getByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)'), 'week');
+            await user.click(within(dialog).getByRole('button', { name: 'ביטול' }));
+
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            expect(updateLocationRules).not.toHaveBeenCalled();
+        });
+
+        it('shows a retry when the rules fail to load', async () => {
+            vi.mocked(getLocationRules).mockRejectedValue(apiError(500));
+            const { user } = renderPage();
+
+            await user.click(await screen.findByRole('button', { name: 'כללי שיבוץ' }));
+            const dialog = await screen.findByRole('dialog', { name: 'כללי שיבוץ' });
+
+            expect(await within(dialog).findByText('טעינת כללי השיבוץ נכשלה', {}, { timeout: 4000 })).toBeInTheDocument();
+            vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: LOCATION, work_streak_scope: 'week' });
+            await user.click(within(dialog).getByRole('button', { name: 'נסה שוב' }));
+            expect(await within(dialog).findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)')).toHaveValue('week');
         });
     });
 
