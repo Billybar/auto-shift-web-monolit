@@ -14,7 +14,7 @@ vi.mock('@/api/locations', async (importOriginal) => ({
     updateLocationRules: vi.fn(),
 }));
 
-const ROLLING: LocationRules = { id: 1, location_id: 5, work_streak_scope: 'rolling' };
+const ROLLING: LocationRules = { id: 1, location_id: 5, work_streak_scope: 'rolling', limit_weekend_streak: false };
 
 const renderRules = async (initialLocationId: number | null = 5) => {
     const { wrapper } = createQueryWrapper();
@@ -46,11 +46,11 @@ describe('useLocationRules', () => {
         expect(result.current.isDirty).toBe(false);
 
         act(() => result.current.setRule('work_streak_scope', 'week'));
-        expect(result.current.values).toEqual({ work_streak_scope: 'week' });
+        expect(result.current.values).toEqual({ work_streak_scope: 'week', limit_weekend_streak: false });
         expect(result.current.isDirty).toBe(true);
 
         act(() => result.current.discard());
-        expect(result.current.values).toEqual({ work_streak_scope: 'rolling' });
+        expect(result.current.values).toEqual({ work_streak_scope: 'rolling', limit_weekend_streak: false });
         expect(result.current.isDirty).toBe(false);
     });
 
@@ -62,10 +62,22 @@ describe('useLocationRules', () => {
         await act(async () => { ok = await result.current.save(); });
 
         expect(ok).toBe(true);
-        expect(updateLocationRules).toHaveBeenCalledWith(5, { work_streak_scope: 'week' });
-        expect(result.current.values).toEqual({ work_streak_scope: 'week' });
+        expect(updateLocationRules).toHaveBeenCalledWith(5, { work_streak_scope: 'week', limit_weekend_streak: false });
+        expect(result.current.values).toEqual({ work_streak_scope: 'week', limit_weekend_streak: false });
         expect(result.current.isDirty).toBe(false);
         expect(notify.success).toHaveBeenCalledWith('כללי השיבוץ נשמרו');
+    });
+
+    it('edits and saves the weekend limit beside the work streak', async () => {
+        const { result } = await renderRules();
+        act(() => result.current.setRule('limit_weekend_streak', true));
+        expect(result.current.isDirty).toBe(true);
+
+        await act(async () => { await result.current.save(); });
+
+        expect(updateLocationRules).toHaveBeenCalledWith(5, { work_streak_scope: 'rolling', limit_weekend_streak: true });
+        expect(result.current.values).toEqual({ work_streak_scope: 'rolling', limit_weekend_streak: true });
+        expect(result.current.isDirty).toBe(false);
     });
 
     it('keeps the draft and says why when the save fails', async () => {
@@ -89,7 +101,7 @@ describe('useLocationRules', () => {
         rerender({ locationId: 6 });
 
         await waitFor(() => expect(getLocationRules).toHaveBeenCalledWith(6));
-        await waitFor(() => expect(result.current.values).toEqual({ work_streak_scope: 'rolling' }));
+        await waitFor(() => expect(result.current.values).toEqual({ work_streak_scope: 'rolling', limit_weekend_streak: false }));
         expect(result.current.isDirty).toBe(false);
     });
 });

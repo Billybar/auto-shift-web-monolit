@@ -56,6 +56,8 @@ describe('describeViolation', () => {
             'עובד 7: 7 ימי עבודה ברצף (מותר עד 6; כולל סוף השבוע הקודם)'],
         ['work_streak in the week', violation({ code: 'work_streak', days: 7, limit: 6, from_previous_week: false }),
             'עובד 7: 7 ימי עבודה ברצף (מותר עד 6)'],
+        ['weekend_streak', violation({ code: 'weekend_streak', count: 4, limit: 3 }),
+            'עובד 7: 4 סופי שבוע ברצף (מותר עד 3)'],
         ['cannot_work', violation({ code: 'cannot_work', shift_id: 1, date: SUNDAY }),
             `עובד 7: שובץ ב${sunday} · בוקר למרות אילוץ "לא יכול"`],
         ['must_work_missed', violation({ code: 'must_work_missed', shift_ids: [1, 2], date: SUNDAY }),

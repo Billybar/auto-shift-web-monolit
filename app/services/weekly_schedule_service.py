@@ -43,6 +43,47 @@ def _trailing_short_rests(spans: Sequence[Tuple[int, int]]) -> int:
     return count
 
 
+def _weekend_streaks(db: Session, location_id: int, start_date: date) -> Dict[int, int]:
+    """
+    employee_id -> weekends in a row worked up to the last weekend before start_date, capped at
+    MAX_WEEKEND_STREAK. A weekend counts when the employee had any weekend shift in it
+    (shift_timing.is_weekend_shift, by the shift's hours); a shift with invalid hours is skipped.
+    """
+    history_start = start_date - timedelta(days=7 * shift_timing.MAX_WEEKEND_STREAK)
+    rows = db.execute(
+        select(models.Assignment).options(joinedload(models.Assignment.shift_def)).where(
+            models.Assignment.location_id == location_id,
+            models.Assignment.date >= history_start,
+            models.Assignment.date < start_date,
+        )
+    ).scalars().all()
+
+    # employee_id -> the weekends worked, each keyed by its Saturday
+    worked: Dict[int, Set[date]] = {}
+    for a in rows:
+        weekday = shift_demand_service.system_day_of_week(a.date)
+        if weekday not in (shift_timing.FRIDAY, shift_timing.SATURDAY):
+            continue
+        timing = shift_timing.try_timing(a.shift_def)
+        if timing is None or not shift_timing.is_weekend_shift(weekday, timing.category):
+            continue
+        saturday = a.date + timedelta(days=shift_timing.SATURDAY - weekday)
+        worked.setdefault(a.employee_id, set()).add(saturday)
+
+    # The last Saturday before start_date
+    last_saturday = start_date - timedelta(
+        days=(shift_demand_service.system_day_of_week(start_date) - shift_timing.SATURDAY - 1) % 7 + 1
+    )
+    streaks: Dict[int, int] = {}
+    for emp_id, saturdays in worked.items():
+        count = 0
+        while count < shift_timing.MAX_WEEKEND_STREAK and last_saturday - timedelta(days=7 * count) in saturdays:
+            count += 1
+        if count:
+            streaks[emp_id] = count
+    return streaks
+
+
 def calculate_historical_states(
     db: Session, location_id: int, start_date: date, honor_overrides: bool = False
 ) -> Dict[int, EmployeeHistoricalState]:
@@ -51,6 +92,7 @@ def calculate_historical_states(
     preceding the start_date: the streak of worked days, the nights worked in a row at the end,
     the short rests in a row at the end, and when their last shift ended. Read from the shifts' hours, not their names.
     With honor_overrides, a row's own start/end time (when set) gives when it ended.
+    The weekends worked in a row come from the previous MAX_WEEKEND_STREAK weeks (_weekend_streaks).
     Raises InvalidShiftHours for a shift whose hours are invalid.
     """
     history_start = start_date - timedelta(days=7)
@@ -94,6 +136,9 @@ def calculate_historical_states(
             trailing_short_rests=_trailing_short_rests(spans),
             last_shift_end=max(end for _, end in spans),
         )
+
+    for emp_id, streak in _weekend_streaks(db, location_id, start_date).items():
+        states.setdefault(emp_id, EmployeeHistoricalState(employee_id=emp_id)).weekend_streak = streak
 
     return states
 
@@ -252,7 +297,10 @@ def _location_rules(db: Session, location_id: int) -> LocationRulesInput:
     ).scalar_one_or_none()
     if row is None:
         return LocationRulesInput()
-    return LocationRulesInput(work_streak_scope=row.work_streak_scope)
+    return LocationRulesInput(
+        work_streak_scope=row.work_streak_scope,
+        limit_weekend_streak=row.limit_weekend_streak,
+    )
 
 
 def validate_board(

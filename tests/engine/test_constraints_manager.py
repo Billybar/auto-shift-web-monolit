@@ -338,6 +338,96 @@ def test_week_only_streak_keeps_a_frozen_week_without_a_day_off():
     assert set(result.assignments) == set(board)
 
 
+# --- Weekends in a row (limit_weekend_streak) ---
+WEEKEND_RULE = LocationRulesInput(limit_weekend_streak=True)
+# Day 0 is a Sunday: Friday is day 5, Saturday day 6
+FRI, SAT = 5, 6
+W_MORNING, W_EVENING, W_NIGHT = 1, 2, 3
+WEEKEND_SHIFTS = [shift(W_MORNING, "07:00", "15:00"), shift(W_EVENING, "15:00", "23:00"), shift(W_NIGHT, "23:00", "07:00")]
+# Friday evening and Saturday morning: weekend shifts 8 hours apart
+WEEKEND_DEMAND = {(W_EVENING, FRI): 1, (W_MORNING, SAT): 1}
+
+
+def _weekend_week(rules, weekend_streak, demand=WEEKEND_DEMAND, min_shifts=0, **kwargs):
+    employees = [Employee(id=1, is_active=True)]
+    settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=min_shifts, max_shifts_per_week=7)}
+    return solve(
+        employees, WEEKEND_SHIFTS, demand, weights=LocationWeights(**QUIET), settings=settings,
+        states={1: EmployeeHistoricalState(employee_id=1, weekend_streak=weekend_streak)}, rules=rules, **kwargs,
+    )
+
+
+def _cells(result):
+    return {(a.day_idx, a.shift_id) for a in result.assignments}
+
+
+def test_weekend_rule_keeps_the_fourth_weekend_off():
+    result = _weekend_week(WEEKEND_RULE, 3)
+
+    assert result.status == "OPTIMAL"
+    assert result.assignments == []
+
+
+def test_weekend_rule_leaves_friday_morning_and_saturday_night():
+    demand = {(s.id, d): 1 for s in WEEKEND_SHIFTS for d in (FRI, SAT)}
+
+    result = _weekend_week(WEEKEND_RULE, 3, demand=demand)
+
+    assert result.status == "OPTIMAL"
+    assert _cells(result) == {(FRI, W_MORNING), (SAT, W_NIGHT)}
+
+
+@pytest.mark.parametrize("rules, weekend_streak", [(None, 3), (LocationRulesInput(), 3), (WEEKEND_RULE, 2)])
+def test_weekend_allowed_with_the_rule_off_or_a_shorter_streak(rules, weekend_streak):
+    result = _weekend_week(rules, weekend_streak)
+
+    assert result.status == "OPTIMAL"
+    assert _cells(result) == {(FRI, W_EVENING), (SAT, W_MORNING)}
+
+
+def test_weekend_rule_keeps_a_frozen_weekend_card():
+    card = EngineAssignment(employee_id=1, shift_id=W_EVENING, position_id=1, day_idx=FRI)
+
+    result = _weekend_week(
+        WEEKEND_RULE, 3, freeze=FreezeInput(board=(card,), single_cards=frozenset({(1, FRI, W_EVENING)})),
+    )
+
+    assert result.status == "OPTIMAL"
+    assert card in result.assignments
+
+
+def test_weekend_must_work_wins_over_the_rule():
+    result = _weekend_week(
+        WEEKEND_RULE, 3, constraints=[constraint(1, SAT, [W_MORNING], ConstraintType.MUST_WORK)],
+    )
+
+    assert result.status == "OPTIMAL"
+    assert (SAT, W_MORNING) in _cells(result)
+
+
+def test_must_work_with_a_weekday_shift_left_is_kept_off_the_weekend():
+    """A Friday mark that Friday morning can meet doesn't lift the rule."""
+    demand = {(W_MORNING, FRI): 1, (W_EVENING, FRI): 1}
+
+    result = _weekend_week(
+        WEEKEND_RULE, 3, demand=demand,
+        constraints=[constraint(1, FRI, [W_MORNING, W_EVENING], ConstraintType.MUST_WORK)],
+    )
+
+    assert result.status == "OPTIMAL"
+    assert _cells(result) == {(FRI, W_MORNING)}
+
+
+def test_weekend_rule_lowers_a_minimum_that_needed_the_weekend():
+    demand = {**WEEKEND_DEMAND, (W_MORNING, 0): 1}
+
+    result = _weekend_week(WEEKEND_RULE, 3, demand=demand, min_shifts=3)
+
+    assert result.status == "OPTIMAL"
+    assert _cells(result) == {(0, W_MORNING)}
+    assert [(m.requested, m.applied) for m in result.lowered_min_shifts] == [(3, 1)]
+
+
 # ============================================
 # ======       SOFT CONSTRAINS       =========
 # ============================================

@@ -5,8 +5,9 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from ortools.sat.python import cp_model
 
+from app.core import shift_timing
 from app.core.enums import ConstraintType
-from app.engine.constraints_manager import ConstraintManager
+from app.engine.constraints_manager import ConstraintManager, weekend_must_work, weekend_streak_reached
 from app.engine.coverage import CoverageModel, EngineShortage
 from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.weights import resolve_weights
@@ -192,9 +193,23 @@ class ShiftOptimizer:
 
         caps, lowered = {}, []
         shift_ids = [s.id for s in self.shifts]
+        rules = self.rules or LocationRulesInput()
+        weekend = (
+            shift_timing.weekend_cells(shift_timing.build_timings(self.shifts), self.num_days)
+            if rules.limit_weekend_streak else frozenset()
+        )
         # With a freeze the minimum has slack instead, and what was missed is read from the solution
         for emp in staffable if self.freeze is None else ():
-            workable = workable_days(self.demand, self.employee_positions, emp.id, shift_ids, blocked, self.num_days)
+            emp_blocked = blocked
+            # The weekend the location's limit_weekend_streak keeps the employee off (as ConstraintManager does)
+            if (
+                weekend and weekend_streak_reached(employee_states.get(emp.id), rules)
+                and not weekend_must_work(emp.id, constraints, weekend)
+            ):
+                emp_blocked = blocked | {(emp.id, d, s) for d, s in weekend}
+            workable = workable_days(
+                self.demand, self.employee_positions, emp.id, shift_ids, emp_blocked, self.num_days
+            )
             caps[emp.id] = workable
             settings = employee_settings.get(emp.id)
             if settings is not None and settings.min_shifts_per_week > workable:

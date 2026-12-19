@@ -89,6 +89,7 @@ def test_create_location_as_admin(client, db_session):
     # ... and a scheduling-rules row with today's behaviour
     rules = db_session.get(Location, response.json()["id"]).rules
     assert rules is not None and rules.work_streak_scope == WorkStreakScope.ROLLING
+    assert rules.limit_weekend_streak is False
 
 
 def test_create_location_invalid_client(client, db_session):
@@ -361,6 +362,7 @@ def test_rules_get_returns_the_saved_row(client, db_session):
     body = response.json()
     assert body["location_id"] == location.id and body["id"] == location.rules.id
     assert body["work_streak_scope"] == "rolling"
+    assert body["limit_weekend_streak"] is False
 
 
 def test_rules_get_without_a_row_returns_the_defaults(client, db_session):
@@ -373,7 +375,9 @@ def test_rules_get_without_a_row_returns_the_defaults(client, db_session):
     app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert response.json() == {"id": None, "location_id": location.id, "work_streak_scope": "rolling"}
+    assert response.json() == {
+        "id": None, "location_id": location.id, "work_streak_scope": "rolling", "limit_weekend_streak": False,
+    }
 
 
 def test_rules_put_updates_the_row(client, db_session):
@@ -388,6 +392,23 @@ def test_rules_put_updates_the_row(client, db_session):
     assert response.json()["work_streak_scope"] == "week"
     db_session.expire_all()
     assert db_session.get(Location, location.id).rules.work_streak_scope == WorkStreakScope.WEEK
+
+
+def test_rules_put_turns_on_the_weekend_limit_alone(client, db_session):
+    location = make_location(db_session)
+    location.rules.work_streak_scope = WorkStreakScope.WEEK
+    db_session.commit()
+    login_as(app, scheduler_user([location]))
+
+    response = client.put(f"/api/locations/{location.id}/rules", json={"limit_weekend_streak": True})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["limit_weekend_streak"] is True
+    db_session.expire_all()
+    rules = db_session.get(Location, location.id).rules
+    assert rules.limit_weekend_streak is True
+    assert rules.work_streak_scope == WorkStreakScope.WEEK
 
 
 def test_rules_put_creates_a_missing_row(client, db_session):
@@ -425,10 +446,13 @@ def test_rules_put_rejects_an_unknown_scope_and_null(client, db_session):
 
     unknown = client.put(f"/api/locations/{location.id}/rules", json={"work_streak_scope": "fortnight"})
     null = client.put(f"/api/locations/{location.id}/rules", json={"work_streak_scope": None})
+
+    null_weekend = client.put(f"/api/locations/{location.id}/rules", json={"limit_weekend_streak": None})
     app.dependency_overrides.clear()
 
     assert unknown.status_code == 422
     assert null.status_code == 422
+    assert null_weekend.status_code == 422
 
 
 def test_rules_out_of_scope_answer_404(client, db_session):

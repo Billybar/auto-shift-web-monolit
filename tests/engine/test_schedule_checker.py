@@ -1,3 +1,4 @@
+import pytest
 from app.core import shift_timing
 from app.core.enums import ConstraintType, DoubleShiftPreference, WorkStreakScope
 from app.core.models import Employee, EmployeeSettings, LocationWeights
@@ -231,6 +232,61 @@ def test_streak_of_last_week_alone_is_not_flagged():
     assert result.violations == []
 
 
+WEEKEND_RULE = LocationRulesInput(limit_weekend_streak=True)
+FRI, SAT = 5, 6
+
+
+def _weekend_state(weekend_streak):
+    return {1: EmployeeHistoricalState(employee_id=1, weekend_streak=weekend_streak)}
+
+
+def test_weekend_streak_flags_the_fourth_weekend():
+    result = check([at(EVENING, FRI), at(MORNING, SAT)], states=_weekend_state(3), rules=WEEKEND_RULE)
+
+    assert codes(result.violations) == ["weekend_streak"]
+    issue = result.violations[0]
+    assert issue.cells == ((EVENING, FRI), (MORNING, SAT))
+    assert (issue.count, issue.limit) == (4, shift_timing.MAX_WEEKEND_STREAK)
+
+
+def test_weekend_streak_flags_a_friday_night():
+    result = check([at(NIGHT, FRI)], states=_weekend_state(3), rules=WEEKEND_RULE)
+
+    assert codes(result.violations) == ["weekend_streak"]
+
+
+@pytest.mark.parametrize("rules, weekend_streak", [(None, 3), (WEEKEND_RULE, 2)])
+def test_weekend_streak_not_flagged_with_the_rule_off_or_a_shorter_streak(rules, weekend_streak):
+    result = check([at(EVENING, FRI)], states=_weekend_state(weekend_streak), rules=rules)
+
+    assert result.violations == []
+
+
+def test_friday_morning_and_saturday_night_are_not_weekend_shifts():
+    result = check([at(MORNING, FRI), at(NIGHT, SAT)], states=_weekend_state(3), rules=WEEKEND_RULE)
+
+    assert result.violations == []
+
+
+def test_weekend_streak_flagged_even_with_a_must_work_mark():
+    constraints = [constraint(1, SAT, [MORNING], ConstraintType.MUST_WORK)]
+
+    result = check([at(MORNING, SAT)], states=_weekend_state(3), constraints=constraints, rules=WEEKEND_RULE)
+
+    assert codes(result.violations) == ["weekend_streak"]
+
+
+def test_weekend_rule_lowers_the_weekly_minimum():
+    demand = {(EVENING, FRI, DEFAULT_POSITION): 1, (MORNING, SAT, DEFAULT_POSITION): 1, (MORNING, 0, DEFAULT_POSITION): 1}
+    settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=3, max_shifts_per_week=7)}
+
+    limited = check([at(MORNING, 0)], states=_weekend_state(3), settings=settings, demand=demand, rules=WEEKEND_RULE)
+    unlimited = check([at(MORNING, 0)], states=_weekend_state(3), settings=settings, demand=demand)
+
+    assert limited.violations == []
+    assert codes(unlimited.violations) == ["min_shifts"]
+
+
 def test_cannot_work():
     constraints = [constraint(1, 3, [MORNING, EVENING], ConstraintType.CANNOT_WORK)]
 
@@ -365,6 +421,14 @@ def test_engine_output_passes_with_week_only_streak():
     states = {i: EmployeeHistoricalState(employee_id=i, history_streak=6) for i in range(1, 5)}
 
     _engine_week_passes(employees, states=states, rules=WEEK_ONLY)
+
+
+def test_engine_output_passes_with_the_weekend_rule():
+    employees = [Employee(id=i, is_active=True) for i in range(1, 5)]
+    states = {i: EmployeeHistoricalState(employee_id=i, weekend_streak=3) for i in (1, 2)}
+    settings = {i: EmployeeSettings(employee_id=i, min_shifts_per_week=6, max_shifts_per_week=7) for i in (1, 2)}
+
+    _engine_week_passes(employees, settings=settings, states=states, rules=WEEKEND_RULE)
 
 
 def test_engine_output_passes_with_requests_and_limits():

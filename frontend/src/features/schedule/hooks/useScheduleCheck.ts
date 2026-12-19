@@ -31,6 +31,8 @@ export const describeViolation = (issue: ScheduleViolation, names: NameLookups):
         }
         case 'work_streak':
             return `${who}: ${issue.days} ימי עבודה ברצף (מותר עד ${issue.limit}${issue.from_previous_week ? '; כולל סוף השבוע הקודם' : ''})`;
+        case 'weekend_streak':
+            return `${who}: ${issue.count} סופי שבוע ברצף (מותר עד ${issue.limit})`;
         case 'cannot_work':
             return `${who}: שובץ ב${formatDayLabel(issue.date)} · ${names.shiftName(issue.shift_id)} למרות אילוץ "לא יכול"`;
         case 'must_work_missed':

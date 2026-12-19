@@ -312,6 +312,10 @@ class LocationRules(Base):
         _WORK_STREAK_SCOPE_TYPE, default=WorkStreakScope.ROLLING, server_default=WorkStreakScope.ROLLING.value,
         nullable=False,
     )
+    # At most MAX_WEEKEND_STREAK (3) weekends in a row, counting the previous weekends; off by default
+    limit_weekend_streak: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False,
+    )
 
     location: Mapped["Location"] = relationship("Location", back_populates="rules")
 

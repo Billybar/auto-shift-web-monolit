@@ -18,3 +18,6 @@ class EmployeeHistoricalState:
     # When the last shift before the week ended, in minutes from 00:00 of the week's first day
     # (negative = before it); None when there was no shift. The rest rules run from it.
     last_shift_end: Optional[int] = None
+    # Weekends in a row with at least one weekend shift, up to the last weekend before the week
+    # (capped at MAX_WEEKEND_STREAK; for the location rule limit_weekend_streak)
+    weekend_streak: int = 0

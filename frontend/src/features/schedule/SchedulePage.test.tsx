@@ -119,9 +119,10 @@ describe('SchedulePage', () => {
         vi.mocked(getWeeklyDemand).mockResolvedValue([]);
         vi.mocked(getLocationWeights).mockResolvedValue(WEIGHTS);
         vi.mocked(updateLocationWeights).mockImplementation(async (_location, weights) => weights);
-        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: LOCATION, work_streak_scope: 'rolling' });
+        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: LOCATION, work_streak_scope: 'rolling', limit_weekend_streak: false });
         vi.mocked(updateLocationRules).mockImplementation(async (location, rules) => ({
             id: 1, location_id: location, work_streak_scope: rules.work_streak_scope ?? 'rolling',
+            limit_weekend_streak: rules.limit_weekend_streak ?? false,
         }));
         vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
         vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: DANA.id, constraints: [] });
@@ -613,7 +614,7 @@ describe('SchedulePage', () => {
             await user.click(save);
 
             await waitFor(() => expect(notify.success).toHaveBeenCalledWith('כללי השיבוץ נשמרו'));
-            expect(updateLocationRules).toHaveBeenCalledWith(LOCATION, { work_streak_scope: 'week' });
+            expect(updateLocationRules).toHaveBeenCalledWith(LOCATION, { work_streak_scope: 'week', limit_weekend_streak: false });
             expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
             expect(checkTitle).not.toBeInTheDocument();
         });
@@ -649,7 +650,7 @@ describe('SchedulePage', () => {
             const dialog = await screen.findByRole('dialog', { name: 'כללי שיבוץ' });
 
             expect(await within(dialog).findByText('טעינת כללי השיבוץ נכשלה', {}, { timeout: 4000 })).toBeInTheDocument();
-            vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: LOCATION, work_streak_scope: 'week' });
+            vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: LOCATION, work_streak_scope: 'week', limit_weekend_streak: false });
             await user.click(within(dialog).getByRole('button', { name: 'נסה שוב' }));
             expect(await within(dialog).findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)')).toHaveValue('week');
         });

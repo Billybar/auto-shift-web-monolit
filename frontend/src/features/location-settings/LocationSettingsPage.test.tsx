@@ -39,9 +39,10 @@ describe('LocationSettingsPage', () => {
         vi.mocked(getDemandTemplate).mockResolvedValue({ location_id: 1, cells: [] });
         vi.mocked(getShiftDefinitions).mockResolvedValue([testShift(1)]);
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(1, { name: 'שורת בוקר' })]);
-        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: 1, work_streak_scope: 'rolling' });
+        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: 1, work_streak_scope: 'rolling', limit_weekend_streak: false });
         vi.mocked(updateLocationRules).mockImplementation(async (locationId, rules) => ({
             id: 1, location_id: locationId, work_streak_scope: rules.work_streak_scope ?? 'rolling',
+            limit_weekend_streak: rules.limit_weekend_streak ?? false,
         }));
     });
 
@@ -97,8 +98,25 @@ describe('LocationSettingsPage', () => {
         await user.click(screen.getByRole('button', { name: 'שמירה' }));
 
         await waitFor(() => expect(notify.success).toHaveBeenCalledWith('כללי השיבוץ נשמרו'));
-        expect(updateLocationRules).toHaveBeenCalledWith(1, { work_streak_scope: 'week' });
+        expect(updateLocationRules).toHaveBeenCalledWith(1, { work_streak_scope: 'week', limit_weekend_streak: false });
         expect(screen.getByRole('button', { name: 'שמירה' })).toBeDisabled();
+    });
+
+    it('turns on the weekend limit', async () => {
+        const { user } = renderWithProviders(<LocationSettingsPage />);
+
+        await user.click(await screen.findByRole('tab', { name: 'כללי שיבוץ' }));
+        const weekends = await screen.findByLabelText('סופי שבוע ברצף');
+        expect(weekends).toHaveValue('off');
+        expect(screen.getByText(/שישי ערב ולילה, שבת בוקר וערב/)).toBeInTheDocument();
+
+        await user.selectOptions(weekends, 'עד 3 סופי שבוע ברצף');
+        await user.click(screen.getByRole('button', { name: 'שמירה' }));
+
+        await waitFor(() => expect(updateLocationRules).toHaveBeenCalledWith(1, {
+            work_streak_scope: 'rolling', limit_weekend_streak: true,
+        }));
+        expect(await screen.findByLabelText('סופי שבוע ברצף')).toHaveValue('on');
     });
 
     it('drops unsaved rule edits on cancel', async () => {
@@ -120,7 +138,7 @@ describe('LocationSettingsPage', () => {
         await user.click(await screen.findByRole('tab', { name: 'כללי שיבוץ' }));
         expect(await screen.findByText('טעינת כללי השיבוץ נכשלה', {}, { timeout: 4000 })).toBeInTheDocument();
 
-        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: 1, work_streak_scope: 'week' });
+        vi.mocked(getLocationRules).mockResolvedValue({ id: 1, location_id: 1, work_streak_scope: 'week', limit_weekend_streak: false });
         await user.click(screen.getByRole('button', { name: 'נסה שוב' }));
 
         expect(await screen.findByLabelText('רצף ימי עבודה (עד 6 ימים ברצף)')).toHaveValue('week');

@@ -10,9 +10,12 @@ import { notify } from '@/lib/notify';
 import type { LocationRules } from '@/types';
 
 /** The editable part of the rules: one field per rule. */
-export type RuleValues = Pick<LocationRules, 'work_streak_scope'>;
+export type RuleValues = Pick<LocationRules, 'work_streak_scope' | 'limit_weekend_streak'>;
 
-const toValues = (rules: LocationRules): RuleValues => ({ work_streak_scope: rules.work_streak_scope });
+const toValues = (rules: LocationRules): RuleValues => ({
+    work_streak_scope: rules.work_streak_scope,
+    limit_weekend_streak: rules.limit_weekend_streak,
+});
 
 /**
  * The location's hard scheduling rules, edited as a draft on top of the saved ones. Used by the site

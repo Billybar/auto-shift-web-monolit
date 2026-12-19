@@ -496,6 +496,8 @@ export interface LocationRules {
     id: number | null;
     location_id: number;
     work_streak_scope: WorkStreakScope;
+    // At most 3 weekends in a row (Friday evening / night, Saturday morning / evening), counting the previous ones
+    limit_weekend_streak: boolean;
 }
 
 export interface LocationWeights {
@@ -672,6 +674,7 @@ export type ScheduleViolation = { employee_id: number; cells: ScheduleCell[] } &
     | { code: 'short_rest'; rest_minutes: number; from_previous_week: boolean }
     // from_previous_week: the run began last week (only when the location counts last week)
     | { code: 'work_streak'; days: number; limit: number; from_previous_week?: boolean }
+    | { code: 'weekend_streak'; count: number; limit: number }
     | { code: 'cannot_work'; shift_id: number; date: string }
     | { code: 'must_work_missed'; shift_ids: number[]; date: string }
     | { code: 'max_shifts'; count: number; limit: number }

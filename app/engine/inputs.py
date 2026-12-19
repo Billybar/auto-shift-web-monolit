@@ -31,6 +31,9 @@ class LocationRulesInput:
     # ROLLING: the MAX_WORK_STREAK limit carries over the trailing streak of the previous week;
     # WEEK: it counts only the scheduled week's days
     work_streak_scope: WorkStreakScope = WorkStreakScope.ROLLING
+    # At most MAX_WEEKEND_STREAK weekends in a row (shift_timing.is_weekend_shift), counting the
+    # previous weekends (EmployeeHistoricalState.weekend_streak)
+    limit_weekend_streak: bool = False
 
     @property
     def streak_counts_history(self) -> bool:

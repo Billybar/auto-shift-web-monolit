@@ -6,7 +6,7 @@ from app.core.enums import ConstraintType, DoubleShiftPreference, ShiftCategory
 from app.engine.employee_history import EmployeeHistoricalState
 from app.engine.inputs import FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.weights import personal_weight, resolve_weights
-from typing import List, Dict, Optional, Sequence, Tuple
+from typing import FrozenSet, Iterable, List, Dict, Optional, Sequence, Tuple
 
 # The soft limits per shift category: EmployeeSettings attributes, which are also the weight names
 CATEGORY_LIMITS = (
@@ -14,6 +14,32 @@ CATEGORY_LIMITS = (
     (ShiftCategory.EVENING, 'min_evenings', 'max_evenings'),
     (ShiftCategory.NIGHT, 'min_nights', 'max_nights'),
 )
+
+
+def weekend_streak_reached(state: Optional[EmployeeHistoricalState], rules: LocationRulesInput) -> bool:
+    """
+    True when the location limits weekends in a row (limit_weekend_streak) and the employee worked
+    MAX_WEEKEND_STREAK weekends in a row before the week, so this week's weekend would be one too many.
+    """
+    return (
+        rules.limit_weekend_streak and state is not None
+        and state.weekend_streak >= shift_timing.MAX_WEEKEND_STREAK
+    )
+
+
+def weekend_must_work(
+    employee_id: int, weekly_constraints: Iterable[WeeklyConstraintInput], cells: FrozenSet[Tuple[int, int]],
+) -> bool:
+    """
+    True when a must_work mark leaves the employee only weekend shifts that day (cells: the week's
+    (day_idx, shift_id) weekend shifts): the mark wins over limit_weekend_streak. The marks' shift_ids
+    should already be narrowed to the shifts the employee can fill, as the solver does.
+    """
+    return any(
+        c.type == ConstraintType.MUST_WORK and c.employee_id == employee_id and c.shift_ids
+        and all((c.day_idx, s) in cells for s in c.shift_ids)
+        for c in weekly_constraints
+    )
 
 
 class ConstraintManager:
@@ -277,6 +303,21 @@ class ConstraintManager:
                     self._limit_streak(emp.id, work_days_vars, limit)
             else:
                 self._limit_streak(emp.id, work_days_vars, run)
+
+        # 7. Weekends in a row (the location's limit_weekend_streak): after MAX_WEEKEND_STREAK worked
+        # weekends, this week's weekend shifts are off. A frozen weekend card stays (the weekend is
+        # worked anyway), and a must_work mark on the weekend wins, so the rule never adds infeasibility
+        if self.rules.limit_weekend_streak:
+            weekend = shift_timing.weekend_cells(self.timings, self.num_days)
+            for emp in self.employees:
+                if not weekend_streak_reached(employee_states.get(emp.id), self.rules):
+                    continue
+                if any((emp.id, d, s) in self.freeze.cards for d, s in weekend):
+                    continue
+                if weekend_must_work(emp.id, weekly_constraints or [], weekend):
+                    continue
+                for d, s in weekend:
+                    self.model.Add(self.shift_vars[(emp.id, d, s)] == 0)
 
     def _limit_streak(self, emp_id: int, work_days_vars: list, limit: int) -> None:
         """

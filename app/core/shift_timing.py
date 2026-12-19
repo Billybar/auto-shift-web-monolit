@@ -8,7 +8,7 @@ Times are minutes after 00:00 of the shift's day.
 """
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from app.core.enums import ShiftCategory
 
@@ -25,6 +25,12 @@ SHORT_REST = 10 * 60
 
 # The most days an employee works in a row, counting the end of the previous week
 MAX_WORK_STREAK = 6
+
+# The most weekends in a row an employee works where the location sets limit_weekend_streak
+MAX_WEEKEND_STREAK = 3
+# Day of week, 0 = Sunday (as ShiftDemand.day_of_week)
+FRIDAY = 5
+SATURDAY = 6
 
 # "7:00", "07:00" or "07:00:00" (seconds are ignored); "24:00" means midnight
 _CLOCK = re.compile(r'(\d{1,2}):(\d{2})(?::\d{2})?')
@@ -198,6 +204,28 @@ def rest_rules(timings: Iterable[ShiftTiming]) -> RestRules:
                     soft.append((first.shift_id, second.shift_id, day_offset))
         day_offset += 1
     return RestRules(hard=hard, soft=soft, same_day_hard=same_day_hard, same_day_soft=same_day_soft)
+
+
+def is_weekend_shift(weekday: int, category: ShiftCategory) -> bool:
+    """
+    True for a weekend shift: Friday evening or night, Saturday morning or evening (weekday: 0 = Sunday).
+    Friday morning and Saturday night are not weekend shifts.
+    """
+    if weekday == FRIDAY:
+        return category in (ShiftCategory.EVENING, ShiftCategory.NIGHT)
+    if weekday == SATURDAY:
+        return category in (ShiftCategory.MORNING, ShiftCategory.EVENING)
+    return False
+
+
+def weekend_cells(timings: Dict[int, ShiftTiming], num_days: int) -> FrozenSet[Tuple[int, int]]:
+    """The (day_idx, shift_id) weekend shifts of an engine week whose day 0 is a Sunday."""
+    return frozenset(
+        (d, shift_id)
+        for d in range(num_days)
+        for shift_id, timing in timings.items()
+        if is_weekend_shift(d % 7, timing.category)
+    )
 
 
 def display_key(shift: Any) -> Tuple[int, int]:

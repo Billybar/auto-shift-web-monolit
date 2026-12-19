@@ -271,3 +271,80 @@ def test_location_without_a_rules_row_uses_the_rolling_streak(db_session):
     db_session.flush()
 
     assert _load_week_inputs(db_session, location.id, SUNDAY).rules.work_streak_scope == WorkStreakScope.ROLLING
+
+
+def _weekends_back(count, day=FRIDAY):
+    """`day` in each of the `count` weekends before SUNDAY, the most recent first."""
+    return [day - datetime.timedelta(days=7 * back) for back in range(count)]
+
+
+def test_history_counts_weekends_in_a_row(db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    night = make_shift(db_session, location, "לילה", "23:00", "07:00")
+    three, gap, four, mixed, weekday_hours = (make_employee(db_session, location, [general], general) for _ in range(5))
+    for on_date in _weekends_back(3):
+        _worked(db_session, location, three, evening, on_date)
+    # Last weekend and the one 3 weeks back, not the one between them
+    _worked(db_session, location, gap, evening, FRIDAY)
+    _worked(db_session, location, gap, morning, SATURDAY - datetime.timedelta(days=14))
+    for on_date in _weekends_back(4, SATURDAY):
+        _worked(db_session, location, four, morning, on_date)
+    # Friday night, Saturday evening, Friday evening: one weekend shift in each counts
+    _worked(db_session, location, mixed, night, FRIDAY)
+    _worked(db_session, location, mixed, evening, SATURDAY - datetime.timedelta(days=7))
+    _worked(db_session, location, mixed, evening, FRIDAY - datetime.timedelta(days=14))
+    # Friday mornings and Saturday nights are not weekend shifts
+    for on_date in _weekends_back(3):
+        _worked(db_session, location, weekday_hours, morning, on_date)
+        _worked(db_session, location, weekday_hours, night, on_date + datetime.timedelta(days=1))
+    db_session.flush()
+
+    states = calculate_historical_states(db_session, location.id, SUNDAY)
+
+    assert states[three.id].weekend_streak == 3
+    assert states[gap.id].weekend_streak == 1
+    # Capped at MAX_WEEKEND_STREAK
+    assert states[four.id].weekend_streak == 3
+    assert states[mixed.id].weekend_streak == 3
+    assert states[weekday_hours.id].weekend_streak == 0
+
+
+def test_weekend_rule_in_auto_assign_and_check(db_session):
+    location = make_location(db_session)
+    location.rules.limit_weekend_streak = True
+    general = default_position(location)
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    employee = make_employee(db_session, location, [general], general)
+    for on_date in _weekends_back(3):
+        _worked(db_session, location, employee, evening, on_date)
+    db_session.add(ShiftDemand(shift_definition_id=morning.id, day_of_week=0, position_id=general.id, required_employees=1))
+    db_session.add(ShiftDemand(shift_definition_id=evening.id, day_of_week=5, position_id=general.id, required_employees=1))
+    db_session.flush()
+    this_friday = SUNDAY + datetime.timedelta(days=5)
+
+    result = generate_weekly_schedule(db_session, location.id, SUNDAY)
+
+    assert [(a.shift_id, a.date) for a in result.draft_assignments] == [(morning.id, SUNDAY)]
+    assert [(u.shift_id, u.date) for u in result.unfilled_slots] == [(evening.id, this_friday)]
+    board = [
+        schemas.AssignmentCreate(employee_id=employee.id, shift_id=s.id, date=on_date, position_id=general.id)
+        for s, on_date in ((morning, SUNDAY), (evening, this_friday))
+    ]
+    violations = check_weekly_schedule(db_session, location.id, SUNDAY, board).violations
+    assert [(v.code, v.count, v.limit) for v in violations] == [("weekend_streak", 4, 3)]
+    assert [(c.shift_id, c.date) for c in violations[0].cells] == [(evening.id, this_friday)]
+
+
+def test_location_without_a_rules_row_has_no_weekend_limit(db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    make_shift(db_session, location)
+    make_employee(db_session, location, [general], general)
+    location.rules = None
+    db_session.flush()
+
+    assert _load_week_inputs(db_session, location.id, SUNDAY).rules.limit_weekend_streak is False

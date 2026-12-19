@@ -176,6 +176,8 @@ class LocationRulesBase(BaseModel):
     """A location's hard scheduling rules. Each default is the engine's behaviour before the rule existed."""
     # Whether "at most 6 work days in a row" counts the end of the previous week (rolling) or only this week
     work_streak_scope: WorkStreakScope = WorkStreakScope.ROLLING
+    # At most 3 weekends in a row (Friday evening / night, Saturday morning / evening), counting the previous weekends
+    limit_weekend_streak: bool = False
 
 class LocationRulesUpdate(LocationRulesBase):
     """Partial update (applied with exclude_unset): only the rules sent change; null is refused."""
@@ -626,6 +628,13 @@ class WorkStreakViolation(_ScheduleIssue):
     # The run began in the previous week (only possible with work_streak_scope 'rolling')
     from_previous_week: bool = False
 
+class WeekendStreakViolation(_ScheduleIssue):
+    """Weekend shifts that make more weekends in a row than the limit (the location's limit_weekend_streak);
+    cells: this week's weekend shifts; count: the weekends in a row, the previous ones included."""
+    code: Literal["weekend_streak"] = "weekend_streak"
+    count: int
+    limit: int
+
 class CannotWorkViolation(_ScheduleIssue):
     code: Literal["cannot_work"] = "cannot_work"
     shift_id: int
@@ -656,8 +665,9 @@ class PositionNotHeldViolation(_ScheduleIssue):
 
 ScheduleViolation = Annotated[
     Union[
-        TwoShiftsSameDayViolation, ShortRestViolation, WorkStreakViolation, CannotWorkViolation,
-        MustWorkMissedViolation, MaxShiftsViolation, MinShiftsViolation, PositionNotHeldViolation,
+        TwoShiftsSameDayViolation, ShortRestViolation, WorkStreakViolation, WeekendStreakViolation,
+        CannotWorkViolation, MustWorkMissedViolation, MaxShiftsViolation, MinShiftsViolation,
+        PositionNotHeldViolation,
     ],
     Field(discriminator="code"),
 ]

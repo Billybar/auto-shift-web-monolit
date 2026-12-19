@@ -44,7 +44,7 @@ export const getLocationRules = async (locationId: number): Promise<LocationRule
  * Update the location's hard scheduling rules; only the rules sent change.
  */
 export const updateLocationRules = async (
-    locationId: number, rules: Partial<Pick<LocationRules, 'work_streak_scope'>>,
+    locationId: number, rules: Partial<Pick<LocationRules, 'work_streak_scope' | 'limit_weekend_streak'>>,
 ): Promise<LocationRules> => {
     const response = await apiClient.put<LocationRules>(`/api/locations/${locationId}/rules`, rules);
     return response.data;
