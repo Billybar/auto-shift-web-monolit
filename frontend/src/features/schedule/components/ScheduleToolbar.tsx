@@ -1,5 +1,5 @@
 // src/features/schedule/components/ScheduleToolbar.tsx
-import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload, Lock } from 'lucide-react';
+import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload, Lock, Copy } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import IconButton from '@/components/ui/IconButton';
@@ -18,6 +18,9 @@ interface ScheduleActions {
     onPublish: () => void;
     onUnpublish: () => void;
     isUpdatingPublication: boolean;
+    onOpenCopies: () => void;
+    // "used/limit" of the week's saved copies; null until they load
+    copiesUsage: string | null;
     // What the next auto-assign leaves as it is; missing when nothing is frozen
     freeze?: {
         summary: string;
@@ -64,6 +67,21 @@ export default function ScheduleToolbar({ weekStart, onPrevWeek, onNextWeek, act
                     <div className={`mr-4 px-3 py-1 rounded-full text-sm font-semibold border ${actions.isPublished ? 'bg-green-100 text-green-700 border-green-200' : 'bg-amber-100 text-amber-700 border-amber-200'}`}>
                         {actions.isPublished ? 'פורסם' : 'טיוטה'}
                     </div>
+                )}
+
+                {actions && (
+                    <Button
+                        onClick={actions.onOpenCopies}
+                        // An auto-assign result would land on top of a copy loaded meanwhile
+                        disabled={actions.isSaving || actions.isGenerating}
+                        title="שמירת עותק של הלוח, וטעינת עותק שנשמר"
+                        variant="outline"
+                        size="sm"
+                        className="mr-2"
+                    >
+                        <Copy size={16} />
+                        {actions.copiesUsage ? `עותקים (${actions.copiesUsage})` : 'עותקים'}
+                    </Button>
                 )}
 
                 {actions?.freeze && (

@@ -36,6 +36,15 @@ def _normalize_hex_color(value: Any) -> Any:
 
 HexColor = Annotated[str, BeforeValidator(_normalize_hex_color)]
 PositionName = Annotated[str, BeforeValidator(_strip_if_str), Field(min_length=1, max_length=40)]
+
+
+def _require_sunday(value: date) -> date:
+    if value.weekday() != 6:
+        raise ValueError("week_start_date must be a Sunday")
+    return value
+
+
+WeekStartDate = Annotated[date, AfterValidator(_require_sunday)]
 # Accepts 'H:MM', 'HH:MM' or 'HH:MM:SS' and stores 'HH:MM'. Only on input schemas, so rows saved
 # before the validation still serialize
 ShiftHours = Annotated[str, BeforeValidator(normalize_clock)]
@@ -400,15 +409,8 @@ class ShiftDayDemandResponse(BaseModel):
 # =======================
 class SchedulePublicationUpdate(BaseModel):
     location_id: int
-    week_start_date: date
+    week_start_date: WeekStartDate
     is_published: bool
-
-    @field_validator('week_start_date')
-    @classmethod
-    def validate_sunday(cls, v: date) -> date:
-        if v.weekday() != 6:
-            raise ValueError("week_start_date must be a Sunday")
-        return v
 
 class SchedulePublicationResponse(BaseModel):
     location_id: int
@@ -453,6 +455,33 @@ class AssignmentSyncResponse(BaseModel):
 class BoardPlacement(AssignmentCreate):
     """A card on the board as the web client shows it, always with its role."""
     position_id: int
+
+class ScheduleCopyCreate(BaseModel):
+    """Save the board, unsaved edits included, as a named copy of the week."""
+    location_id: int
+    week_start_date: WeekStartDate
+    name: Annotated[str, BeforeValidator(_strip_if_str), Field(min_length=1, max_length=40)]
+    assignments: List[BoardPlacement] = Field(..., min_length=1, max_length=2000)
+    # The copy this one takes the place of; required once every slot is used
+    replace_id: Optional[int] = None
+
+class ScheduleCopyResponse(BaseModel):
+    id: int
+    slot: int
+    name: str
+    created_at: datetime
+    # None once the user who saved it was deleted
+    created_by_name: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+class SkippedCopyCard(BoardPlacement):
+    """A card of the copy that no longer fits the location, left out of the loaded board."""
+    reason: Literal["employee_gone", "shift_gone", "position_gone"]
+
+class ScheduleCopyBoardResponse(BaseModel):
+    """What to put on the board when a copy is loaded."""
+    assignments: List[BoardPlacement]
+    skipped: List[SkippedCopyCard]
 
 class FrozenRow(BaseModel):
     """A board row: one role of one shift, for the whole week."""

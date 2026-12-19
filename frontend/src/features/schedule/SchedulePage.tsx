@@ -7,12 +7,13 @@ import { notify } from '@/lib/notify';
 import InlineAlert from '@/components/ui/InlineAlert';
 import { PageEmpty, PageSpinner } from '@/components/ui/PageState';
 import { UserRole } from '@/types';
+import type { ScheduleCopy, ScheduleCopyBoard } from '@/types';
 import { useAuth } from '@/context/useAuth';
 import { useAppLocation } from '@/context/useAppLocation';
 import { useConfirm } from '@/context/confirmContext';
 import { useDemo } from '@/features/demo/hooks/useDemo';
 
-import { useScheduleWeek } from './hooks/scheduleWeek';
+import { boardKeyOf, useScheduleWeek } from './hooks/scheduleWeek';
 import { useScheduleBoard } from './hooks/useScheduleBoard';
 import { useAutoAssign } from './hooks/useAutoAssign';
 import { describeFreeze, summarizeFreeze, useScheduleFreeze } from './hooks/useScheduleFreeze';
@@ -20,12 +21,14 @@ import { useLocationWeights } from './hooks/useLocationWeights';
 import { useWeeklyDemand } from './hooks/useWeeklyDemand';
 import { useSchedulePublication } from './hooks/useSchedulePublication';
 import { useScheduleCheck } from './hooks/useScheduleCheck';
+import { describeSkippedCard, useScheduleCopiesUsage } from './hooks/useScheduleCopies';
 import { useConstraintSubmissions } from './hooks/useConstraintSubmissions';
 import { useShiftAppearance } from './hooks/useShiftAppearance';
 import { useShiftOrder } from './hooks/useShiftOrder';
 import { makeNameLookups, makeShortNames } from './hooks/scheduleLabels';
 import type { DragPayload, SlotTarget } from './hooks/scheduleEdits';
 import ScheduleToolbar from './components/ScheduleToolbar';
+import ScheduleCopiesModal from './components/ScheduleCopiesModal';
 import ExportToYalamModal from './components/ExportToYalamModal';
 import EmployeeSidebar from './EmployeeSidebar';
 import ScheduleGrid from './ScheduleGrid';
@@ -71,6 +74,15 @@ export default function SchedulePage() {
         freeze: freeze.request,
         onDraft: board.replaceAll,
     });
+
+    const copiesUsage = useScheduleCopiesUsage(locationId, week.startDate, !isEmployee);
+    const [isCopiesOpen, setCopiesOpen] = useState(false);
+    // The cards the last loaded copy couldn't bring back; belongs to the week, like the board
+    const boardKey = boardKeyOf(locationId, week.startDate);
+    const [skipped, setSkipped] = useState<{ key: string; copyName: string; items: string[] } | null>(null);
+    if (skipped && skipped.key !== boardKey) {
+        setSkipped(null);
+    }
 
     const [employeeSearchTerm, setEmployeeSearchTerm] = useState<string>('');
     // The employee whose shift-limits popup is open
@@ -178,6 +190,28 @@ export default function SchedulePage() {
         setExportOpen(true);
     };
 
+    // A loaded copy is an unsaved draft: only a save makes it the week's schedule
+    const handleLoadCopy = (copy: ScheduleCopy, loaded: ScheduleCopyBoard) => {
+        board.replaceAll(loaded.assignments, boardKey);
+        // It explained the board the copy replaced
+        autoAssign.dismissIssue();
+        setSkipped(loaded.skipped.length > 0
+            ? { key: boardKey, copyName: copy.name, items: loaded.skipped.map(card => describeSkippedCard(card, names, board.employeesMap)) }
+            : null);
+        setCopiesOpen(false);
+        notify.success(`העותק "${copy.name}" נטען ללוח`, 'הסידור השמור לא השתנה. כדי להחליף אותו, יש ללחוץ על "שמירה".');
+        // Constraints may have changed since the copy was saved
+        scheduleCheck.run(loaded.assignments)
+            .catch(error => logError('Schedule check of a loaded copy failed:', error));
+    };
+
+    const handleBackToSaved = () => {
+        board.discard();
+        autoAssign.dismissIssue();
+        setSkipped(null);
+        setCopiesOpen(false);
+    };
+
     // The slot owns the role: see hooks/scheduleEdits.ts
     const handleDrop = (payload: DragPayload, target: SlotTarget) => {
         if (!board.drop(payload, target)) {
@@ -240,6 +274,8 @@ export default function SchedulePage() {
                         onPublish: handlePublish,
                         onUnpublish: handleUnpublish,
                         isUpdatingPublication: publication.isUpdating,
+                        onOpenCopies: () => setCopiesOpen(true),
+                        copiesUsage,
                         freeze: freeze.isActive ? {
                             summary: summarizeFreeze(freeze.selection),
                             details: describeFreeze(freeze.selection, names),
@@ -282,6 +318,15 @@ export default function SchedulePage() {
                             >
                                 {autoAssign.issue.message}
                             </InlineAlert>
+                        )}
+                        {!isEmployee && skipped && (
+                            <InlineAlert
+                                variant="warning"
+                                title={`חלק מהמשמרות בעותק "${skipped.copyName}" לא נטענו`}
+                                items={skipped.items}
+                                onDismiss={() => setSkipped(null)}
+                                className="shrink-0"
+                            />
                         )}
                         {/* The last schedule check's problems; cleared by any edit */}
                         {!isEmployee && scheduleCheck.items && scheduleCheck.items.length > 0 && (
@@ -341,6 +386,18 @@ export default function SchedulePage() {
                     // The last check was run against the old constraints. The save itself refreshes
                     // the sidebar (hover cards, "not submitted" corners).
                     onSaved={scheduleCheck.clear}
+                />
+            )}
+
+            {canEdit && isCopiesOpen && (
+                <ScheduleCopiesModal
+                    locationId={locationId}
+                    weekStart={week.startDate}
+                    assignments={board.assignments}
+                    isDirty={board.isDirty}
+                    onLoad={handleLoadCopy}
+                    onBackToSaved={handleBackToSaved}
+                    onClose={() => setCopiesOpen(false)}
                 />
             )}
 

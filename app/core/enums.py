@@ -61,6 +61,7 @@ class ErrorCode(str, enum.Enum):
     EMPLOYEE_HAS_NO_POSITIONS = "employee_has_no_positions"
     SCHEDULE_NO_STAFFABLE_EMPLOYEES = "schedule_no_staffable_employees"
     SCHEDULE_CONCURRENT_EDIT = "schedule_concurrent_edit"
+    SCHEDULE_COPIES_FULL = "schedule_copies_full"
     SHIFT_INVALID_HOURS = "shift_invalid_hours"
     SHIFT_IN_USE = "shift_in_use"
     DEMO_LIMIT_REACHED = "demo_limit_reached"

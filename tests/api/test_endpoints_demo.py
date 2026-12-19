@@ -10,7 +10,8 @@ from app.core import config
 from app.core.database import Base
 from app.core.enums import ConstraintType, RoleEnum
 from app.core.models import (
-    Assignment, Employee, EmployeeDefaultConstraint, Organization, ShiftDefinition, User, WeeklyConstraint,
+    Assignment, Employee, EmployeeDefaultConstraint, Organization, ScheduleCopy, ShiftDefinition, User,
+    WeeklyConstraint,
 )
 from app.services import demo_service
 from app.services.auth_service import issue_token
@@ -228,7 +229,7 @@ def _row_counts(db) -> dict:
 
 
 def test_purge_deletes_every_row_of_expired_sandboxes(client, db_session, demo_on, monkeypatch):
-    """Cleanup leaves nothing behind, including what the visitor added (assignments)."""
+    """Cleanup leaves nothing behind, including what the visitor added (assignments, a schedule copy)."""
     token = _start(client)
     location_id = _me(client, token)["locations"][0]["id"]
     employee = db_session.execute(select(Employee).where(Employee.location_id == location_id).limit(1)).scalar_one()
@@ -237,6 +238,10 @@ def test_purge_deletes_every_row_of_expired_sandboxes(client, db_session, demo_o
         location_id=location_id, employee_id=employee.id, shift_id=shift.id,
         date=_upcoming_sunday(date.today()),
         position_id=employee.position_links[0].position_id,
+    ))
+    db_session.add(ScheduleCopy(
+        location_id=location_id, week_start_date=_upcoming_sunday(date.today()), slot=1, name="עותק",
+        cards=[], created_by_user_id=_me(client, token)["id"],
     ))
     db_session.commit()
 

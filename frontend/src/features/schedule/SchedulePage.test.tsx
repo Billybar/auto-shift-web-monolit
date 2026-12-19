@@ -12,6 +12,7 @@ import { getEmployeesByLocation } from '@/api/employees';
 import { logError } from '@/api/errors';
 import { getLocationWeights, updateLocationWeights } from '@/api/locations';
 import { getPositions } from '@/api/positions';
+import { getScheduleCopies, loadScheduleCopy } from '@/api/scheduleCopies';
 import { getShiftDefinitions, getWeeklyDemand, updateShiftDefinition } from '@/api/shiftDefinitions';
 import { notify } from '@/lib/notify';
 import { apiError } from '@/test/apiErrors';
@@ -58,6 +59,7 @@ vi.mock('@/api/constraints', async (importOriginal) => ({
     getDefaultConstraints: vi.fn(),
 }));
 vi.mock('@/api/yalamExport');
+vi.mock('@/api/scheduleCopies');
 vi.mock('@/api/demo', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/demo')>()),
     getDemoStatus: vi.fn(),
@@ -123,6 +125,7 @@ describe('SchedulePage', () => {
         vi.mocked(saveAssignments).mockResolvedValue({ added: 1, updated: 0, removed: 0, unchanged: 2 });
         vi.mocked(checkSchedule).mockResolvedValue({ violations: [] });
         vi.mocked(getDemoStatus).mockResolvedValue({ enabled: false, sandbox_ttl_hours: 0 });
+        vi.mocked(getScheduleCopies).mockResolvedValue([]);
         vi.mocked(getYalamPostLinks).mockResolvedValue([]);
         vi.mocked(previewYalamExport).mockResolvedValue({
             start_of_week: '', applied: false, added: [], updated: [], unchanged: [], skipped: [], yalam_only: [], failed: [], warnings: [],
@@ -225,6 +228,104 @@ describe('SchedulePage', () => {
 
             await waitFor(() => expect(notify.error).toHaveBeenCalledWith(error, 'שמירת הסידור נכשלה'));
             expect(setSchedulePublication).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('saved copies', () => {
+        const NOA = testEmployee(10, { location_id: LOCATION, position_ids: [GUARD.id], primary_position_id: GUARD.id });
+        const COPY = { id: 4, slot: 1, name: 'לפני', created_at: '2026-12-10T10:00:00Z', created_by_name: 'דנה לוי' };
+        /** Noa's shift, where the saved week has Dana's. */
+        const copiedShift = (): Assignment => ({ ...savedShift(loadedWeek().startDate), employee_id: NOA.id });
+
+        beforeEach(() => {
+            vi.mocked(getEmployeesByLocation).mockResolvedValue([DANA, NOA]);
+            vi.mocked(getScheduleCopies).mockResolvedValue([COPY]);
+            vi.mocked(loadScheduleCopy).mockImplementation(async () => ({ assignments: [copiedShift()], skipped: [] }));
+        });
+
+        const openCopies = async (user: ReturnType<typeof renderPage>['user']) => {
+            await user.click(await screen.findByRole('button', { name: 'עותקים (1/2)' }));
+            return screen.findByRole('dialog');
+        };
+        const loadCopy = async (user: ReturnType<typeof renderPage>['user']) =>
+            user.click(within(await openCopies(user)).getByRole('button', { name: 'טעינה ללוח: לפני' }));
+
+        it('loads a copy as an unsaved draft, checks it, and only a save makes it real', async () => {
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS] });
+            const { user } = renderPage();
+            await loadCopy(user);
+
+            expect(await screen.findByText('נמצאו 1 הפרות של כללים קשיחים')).toBeInTheDocument();
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            const { startDate, endDate } = loadedWeek();
+            expect(checkSchedule).toHaveBeenCalledWith(LOCATION, startDate, [copiedShift()]);
+            expect(notify.success).toHaveBeenCalledWith('העותק "לפני" נטען ללוח', expect.stringContaining('הסידור השמור לא השתנה'));
+            expect(saveAssignments).not.toHaveBeenCalled();
+
+            await user.click(within(await openConfirm(user, 'שמירה')).getByRole('button', { name: 'שמירה' }));
+            await waitFor(() => expect(saveAssignments).toHaveBeenCalledWith(LOCATION, startDate, endDate, [copiedShift()]));
+        });
+
+        it('lists the cards that could not be loaded, until dismissed', async () => {
+            vi.mocked(loadScheduleCopy).mockImplementation(async () => ({
+                assignments: [], skipped: [{ ...copiedShift(), employee_id: 77, reason: 'employee_gone' }],
+            }));
+            const { user } = renderPage();
+            await loadCopy(user);
+
+            const alert = (await screen.findByText('חלק מהמשמרות בעותק "לפני" לא נטענו')).closest('[role="alert"]') as HTMLElement;
+            expect(alert).toHaveTextContent('עובד שנמחק');
+            expect(alert).toHaveTextContent('העובד כבר לא פעיל באתר');
+            await user.click(within(alert).getByRole('button', { name: 'סגירה' }));
+            expect(screen.queryByText(/לא נטענו/)).not.toBeInTheDocument();
+        });
+
+        it('drops that list on a week change', async () => {
+            vi.mocked(loadScheduleCopy).mockImplementation(async () => ({
+                assignments: [], skipped: [{ ...copiedShift(), reason: 'shift_gone' }],
+            }));
+            const { user } = renderPage();
+            await loadCopy(user);
+            await screen.findByText(/לא נטענו/);
+
+            await user.click(screen.getByRole('button', { name: 'שבוע הבא' }));
+
+            await waitFor(() => expect(screen.queryByText(/לא נטענו/)).not.toBeInTheDocument());
+        });
+
+        it('keeps the copy on the board when its check fails', async () => {
+            const error = apiError(500);
+            vi.mocked(checkSchedule).mockRejectedValue(error);
+            const { user } = renderPage();
+            await loadCopy(user);
+
+            await waitFor(() => expect(logError).toHaveBeenCalledWith('Schedule check of a loaded copy failed:', error));
+            expect(notify.error).not.toHaveBeenCalled();
+            expect(within(await openCopies(user)).getByRole('button', { name: 'חזרה לסידור השמור' })).toBeInTheDocument();
+        });
+
+        it('goes back to the saved schedule once confirmed', async () => {
+            const { user } = renderPage();
+            await loadCopy(user);
+            await waitFor(() => expect(checkSchedule).toHaveBeenCalled());
+
+            await user.click(within(await openCopies(user)).getByRole('button', { name: 'חזרה לסידור השמור' }));
+            await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'חזרה לסידור' }));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+            // The board is the saved week again
+            const { startDate, endDate, assignments } = loadedWeek();
+            await user.click(within(await openConfirm(user, 'שמירה')).getByRole('button', { name: 'שמירה' }));
+            await waitFor(() => expect(saveAssignments).toHaveBeenCalledWith(LOCATION, startDate, endDate, assignments));
+        });
+
+        it('are never offered to, or fetched for, an employee', async () => {
+            setPublished(true);
+            renderPage(UserRole.EMPLOYEE);
+
+            expect(await screen.findByTitle('שבוע הבא')).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /עותקים/ })).not.toBeInTheDocument();
+            expect(getScheduleCopies).not.toHaveBeenCalled();
         });
     });
 

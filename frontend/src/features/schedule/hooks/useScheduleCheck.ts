@@ -61,13 +61,14 @@ export function useScheduleCheck(locationId: number | null, startDate: string, a
         ? state.result
         : null;
 
-    // Throws when the request fails; the caller reports it
-    const run = async (): Promise<ScheduleCheckResult | null> => {
+    // Throws when the request fails; the caller reports it. `board` is for a board set in this same
+    // event, before it is rendered; it must be the array the page then shows, or the result is dropped.
+    const run = async (board: Assignment[] = assignments): Promise<ScheduleCheckResult | null> => {
         if (!locationId) return null;
         setIsChecking(true);
         try {
-            const checked = await checkSchedule(locationId, startDate, assignments);
-            setState({ result: checked, assignments, locationId, startDate });
+            const checked = await checkSchedule(locationId, startDate, board);
+            setState({ result: checked, assignments: board, locationId, startDate });
             return checked;
         } finally {
             setIsChecking(false);

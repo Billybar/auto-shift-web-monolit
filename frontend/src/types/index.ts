@@ -403,6 +403,27 @@ export interface AssignmentSyncResult {
     unchanged: number;
 }
 
+/** A named copy of a week's board, kept beside the real schedule. Employees never see it. */
+export interface ScheduleCopy {
+    id: number;
+    slot: number;
+    name: string;
+    created_at: string;
+    // null once the user who saved it was deleted
+    created_by_name: string | null;
+}
+
+/** A card of a copy that no longer fits the location, so it isn't loaded. */
+export interface SkippedCopyCard extends Assignment {
+    reason: 'employee_gone' | 'shift_gone' | 'position_gone';
+}
+
+/** GET /api/schedule-copies/{id}: what to put on the board. */
+export interface ScheduleCopyBoard {
+    assignments: Assignment[];
+    skipped: SkippedCopyCard[];
+}
+
 // From the start time: morning from 04:00, evening from 12:00, night from 21:00
 export type ShiftCategory = 'morning' | 'evening' | 'night';
 
@@ -667,6 +688,7 @@ export type ErrorCode =
     | 'employee_has_no_positions'
     | 'schedule_no_staffable_employees'
     | 'schedule_concurrent_edit'
+    | 'schedule_copies_full'
     | 'shift_invalid_hours'
     | 'shift_in_use'
     | 'demo_limit_reached'

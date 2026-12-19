@@ -22,7 +22,7 @@ from app.core.models import (
     Assignment, Client, ConstraintGroup, Employee, EmployeeDefaultConstraint, EmployeePosition, EmployeeSettings,
     ExternalAccount,
     Location, LocationWeights,
-    Organization, Position, ScheduleWeek, ShiftDefinition, ShiftDemand, ShiftDemandOverride, User, WeeklyConstraint,
+    Organization, Position, ScheduleCopy, ScheduleWeek, ShiftDefinition, ShiftDemand, ShiftDemandOverride, User, WeeklyConstraint,
     WeeklyNote, YalamPostLink, user_clients_association, user_locations_association,
 )
 from app.core.security import get_password_hash
@@ -293,7 +293,8 @@ def delete_sandbox(db: Session, org_id: int) -> None:
         select(User.id).where(or_(User.organization_id == org_id, User.employee_id.in_(employee_ids)))
     ).scalars())
 
-    db.execute(delete(ScheduleWeek).where(ScheduleWeek.location_id.in_(location_ids)))
+    for model in (ScheduleWeek, ScheduleCopy):
+        db.execute(delete(model).where(model.location_id.in_(location_ids)))
     db.execute(delete(Assignment).where(
         or_(Assignment.location_id.in_(location_ids), Assignment.employee_id.in_(employee_ids))
     ))

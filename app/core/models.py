@@ -1,13 +1,13 @@
 import enum
 from datetime import date, datetime
-from sqlalchemy import Integer, String, ForeignKey, Boolean, Date, Enum, Table, Column, DateTime, UniqueConstraint, Text, CheckConstraint, Index, text
+from sqlalchemy import Integer, JSON, String, ForeignKey, Boolean, Date, Enum, Table, Column, DateTime, UniqueConstraint, Text, CheckConstraint, Index, text
 from sqlalchemy.sql import func # for server_default timestamp
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from app.core import shift_timing
-from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR
+from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR, MAX_SCHEDULE_COPIES
 from app.core.database import Base
 from app.core.enums import ConstraintSource, ConstraintType, RoleEnum, ShiftCategory, SoftPreference
 
@@ -494,6 +494,44 @@ class Assignment(Base):
     __table_args__ = (
         # One row per employee per shift and date (the Smart Sync key)
         UniqueConstraint("employee_id", "shift_id", "date", name="uix_assignment_employee_shift_date"),
+    )
+
+class ScheduleCopy(Base):
+    """
+    A named copy of a week's board, kept beside the real schedule (Assignment) so a scheduler can try
+    for a better one. At most MAX_SCHEDULE_COPIES per location and week, one per slot.
+    Never the real schedule: loading a copy only fills the web client's unsaved board.
+    """
+    __tablename__ = "schedule_copies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("locations.id", ondelete="CASCADE", name="fk_schedule_copies_location_id")
+    )
+    week_start_date: Mapped[date] = mapped_column(Date)
+    slot: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(40))
+    # The cards as schemas.BoardPlacement. JSON without foreign keys on purpose: an old copy never
+    # blocks deleting a shift, a role or an employee. schedule_copy_service drops stale ids on load.
+    cards: Mapped[List[Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_schedule_copies_created_by_user_id"), nullable=True
+    )
+
+    created_by: Mapped[Optional["User"]] = relationship("User")
+
+    @property
+    def created_by_name(self) -> Optional[str]:
+        """Full name of whoever saved the copy; None once their user is deleted."""
+        if self.created_by is None:
+            return None
+        return f"{self.created_by.first_name} {self.created_by.last_name}".strip() or None
+
+    __table_args__ = (
+        # Enforce the limit in the DB, so two schedulers saving at once can't pass it
+        UniqueConstraint("location_id", "week_start_date", "slot", name="uq_schedule_copies_location_week_slot"),
+        CheckConstraint(f"slot BETWEEN 1 AND {MAX_SCHEDULE_COPIES}", name="ck_schedule_copies_slot"),
     )
 
 # ==========================================

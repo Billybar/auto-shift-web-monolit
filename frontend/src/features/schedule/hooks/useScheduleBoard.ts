@@ -96,6 +96,9 @@ export function useScheduleBoard(locationId: number | null, week: BoardWeek, isE
     /** Replaces the board of `key`'s week, e.g. with an auto-assign draft. Ignored after a week change. */
     const replaceAll = (next: Assignment[], key: string) => setDraftFor(key, () => next);
 
+    /** Drops the unsaved edits: the board shows the saved week again. */
+    const discard = () => setDraftFor(boardKey, () => null);
+
     const saveMutation = useMutation({
         mutationFn: (v: SaveVariables) => saveAssignments(v.locationId, v.startDate, v.endDate, v.assignments),
         onSuccess: (_result, v) => {
@@ -134,6 +137,7 @@ export function useScheduleBoard(locationId: number | null, week: BoardWeek, isE
         remove,
         setHours,
         replaceAll,
+        discard,
         save,
         isSaving: saveMutation.isPending,
     };

@@ -157,6 +157,41 @@ test.describe('the schedule (manager)', () => {
         await expect(emptySlotButtons(page)).toHaveCount(emptySlotCount);
     });
 
+    test('a saved copy brings back an earlier schedule, also after another one was saved', async ({ managerPage: page }) => {
+        await autoAssign(page);
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+
+        await page.getByRole('button', { name: 'עותקים (0/2)' }).click();
+        await page.getByLabel('שם העותק').fill('לפני השינוי');
+        await page.getByRole('button', { name: 'שמירת עותק של הלוח' }).click();
+        await expect(toast(page, 'העותק נשמר')).toBeVisible();
+        const openCopies = page.getByRole('button', { name: 'עותקים (1/2)' });
+        await expect(openCopies).toBeVisible();
+
+        // Another version of the week becomes the saved schedule
+        const card = page.locator('td [draggable="true"]').first();
+        await card.hover();
+        await card.getByRole('button', { name: 'הסר עובד' }).click();
+        await expect(emptySlotButtons(page)).toHaveCount(1);
+        await saveBoard(page);
+        await reloadBoard(page);
+        await expect(emptySlotButtons(page)).toHaveCount(1);
+
+        // Loading the copy fills the board, but only a save changes the schedule
+        await openCopies.click();
+        await page.getByRole('button', { name: 'טעינה ללוח: לפני השינוי' }).click();
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+        await reloadBoard(page);
+        await expect(emptySlotButtons(page)).toHaveCount(1);
+
+        await openCopies.click();
+        await page.getByRole('button', { name: 'טעינה ללוח: לפני השינוי' }).click();
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+        await saveBoard(page);
+        await reloadBoard(page);
+        await expect(emptySlotButtons(page)).toHaveCount(0);
+    });
+
     test("hovering an employee's shift count shows their week", async ({ managerPage: page }) => {
         const countButton = page.getByRole('button', { name: /^לחיצה לעריכת אילוצים: / }).first();
         const fullName = (await countButton.getAttribute('aria-label'))!.replace('לחיצה לעריכת אילוצים: ', '');

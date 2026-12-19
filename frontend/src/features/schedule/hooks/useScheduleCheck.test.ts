@@ -115,6 +115,20 @@ describe('useScheduleCheck', () => {
         expect(result.current.issuesByPlacement.get(placementKey(7, 2, SUNDAY))).toEqual([twoShifts]);
     });
 
+    it('checks a board that is only about to be shown, and keeps the result once it is', async () => {
+        const { result, rerender } = renderCheck();
+        const next = [ASSIGNMENTS[0]];
+
+        await act(async () => {
+            const check = result.current.run(next);
+            rerender({ assignments: next });
+            await check;
+        });
+
+        expect(checkSchedule).toHaveBeenCalledWith(5, SUNDAY, next);
+        expect(result.current.result).toEqual(RESULT);
+    });
+
     it('drops the result when the board changes', async () => {
         const { result, rerender } = renderCheck();
         await act(() => result.current.run());

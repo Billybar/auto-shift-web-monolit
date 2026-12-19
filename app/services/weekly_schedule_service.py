@@ -240,7 +240,7 @@ def _load_week_inputs(
     )
 
 
-def _validate_board(
+def validate_board(
     db: Session, location_id: int, start_date: date, items: Sequence[schemas.AssignmentCreate]
 ) -> Dict[assignment_sync_service.AssignmentKey, models.Assignment]:
     """
@@ -293,7 +293,7 @@ def generate_weekly_schedule(
     # --- 1. Fetch Data ---
     frozen: Optional[FreezeInput] = None
     if freeze is not None:
-        _validate_board(db, location_id, start_date, freeze.assignments)
+        validate_board(db, location_id, start_date, freeze.assignments)
         frozen = _freeze_input(freeze, start_date)
     inputs = _load_week_inputs(db, location_id, start_date)
 
@@ -403,7 +403,7 @@ def check_weekly_schedule(
     Writes nothing. Raises SyncValidationError for a payload Smart Sync would reject, and
     SHIFT_INVALID_HOURS for a shift with invalid hours.
     """
-    existing_map = _validate_board(db, location_id, start_date, items)
+    existing_map = validate_board(db, location_id, start_date, items)
 
     inputs = _load_week_inputs(
         db, location_id, start_date,

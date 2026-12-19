@@ -47,3 +47,7 @@ PERSONAL_WEIGHTS: Tuple[Tuple[str, str], ...] = (
 # Name of the role every location starts with (and that existing data was migrated to)
 DEFAULT_POSITION_NAME = "כללי"
 DEFAULT_POSITION_COLOR = "94A3B8"
+
+# Named copies of a week's board kept beside the real schedule (ScheduleCopy). The DB checks it too, so
+# changing it needs a migration of ck_schedule_copies_slot
+MAX_SCHEDULE_COPIES = 2

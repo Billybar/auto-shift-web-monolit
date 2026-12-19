@@ -15,6 +15,7 @@ import * as employees from './employees';
 import * as externalAccounts from './externalAccounts';
 import * as locations from './locations';
 import * as positions from './positions';
+import * as scheduleCopies from './scheduleCopies';
 import * as shiftDefinitions from './shiftDefinitions';
 import * as yalamExport from './yalamExport';
 
@@ -55,6 +56,11 @@ const ROWS: [string, () => Promise<unknown>, Method, unknown[]][] = [
         ['/api/assignments/publication', { params: { location_id: 5, week_start_date: WEEK } }]],
     ['assignments.setSchedulePublication', () => assignments.setSchedulePublication(5, WEEK, true), 'put',
         ['/api/assignments/publication', { location_id: 5, week_start_date: WEEK, is_published: true }]],
+
+    ['scheduleCopies.getScheduleCopies', () => scheduleCopies.getScheduleCopies(5, WEEK), 'get',
+        ['/api/schedule-copies/', { params: { location_id: 5, week_start_date: WEEK } }]],
+    ['scheduleCopies.loadScheduleCopy', () => scheduleCopies.loadScheduleCopy(4), 'get', ['/api/schedule-copies/4']],
+    ['scheduleCopies.deleteScheduleCopy', () => scheduleCopies.deleteScheduleCopy(4), 'delete', ['/api/schedule-copies/4']],
 
     ['auth.refreshToken', () => auth.refreshToken(), 'post', ['/api/auth/refresh']],
     ['auth.requestPasswordReset', () => auth.requestPasswordReset(BODY), 'post', ['/api/auth/forgot-password', BODY]],
@@ -229,6 +235,15 @@ describe('api wrappers', () => {
             expect(await assignments.generateAutoSchedule(5, WEEK, { ...parts, assignments: [ASSIGNMENT] })).toBe(RESULT);
             expect(apiClient.post).toHaveBeenCalledWith('/api/assignments/auto-generate/5', { ...parts, assignments: PAYLOAD }, {
                 params: { start_date: WEEK }, timeout: 300_000,
+            });
+        });
+
+        it('createScheduleCopy stores the board under a name', async () => {
+            const copy = { name: 'לפני', assignments: [ASSIGNMENT], replaceId: 4 };
+
+            expect(await scheduleCopies.createScheduleCopy(5, WEEK, copy)).toBe(RESULT);
+            expect(apiClient.post).toHaveBeenCalledWith('/api/schedule-copies/', {
+                location_id: 5, week_start_date: WEEK, name: 'לפני', assignments: PAYLOAD, replace_id: 4,
             });
         });
 

@@ -11,7 +11,7 @@ export const getAssignments = async (locationId: number, startDate: string, endD
 };
 
 // Map to the AssignmentCreate schema expected by the backend
-const toAssignmentPayload = (assignments: Assignment[]) =>
+export const toAssignmentPayload = (assignments: Assignment[]) =>
     assignments.map(a => ({
         employee_id: a.employee_id,
         shift_id: a.shift_id,

@@ -113,6 +113,18 @@ describe('useScheduleBoard', () => {
         expect(result.current.assignments).toEqual([]);
     });
 
+    it('discards the edits and shows the saved week again', async () => {
+        const { result } = await renderBoard();
+        act(() => result.current.replaceAll([assignment(8)], `${LOCATION}|${SUN}`));
+        expect(result.current.isDirty).toBe(true);
+
+        act(() => result.current.discard());
+
+        expect(result.current.isDirty).toBe(false);
+        expect(result.current.assignments).toEqual([assignment(7)]);
+        expect(saveAssignments).not.toHaveBeenCalled();
+    });
+
     it('keeps the edits when a save fails', async () => {
         vi.mocked(saveAssignments).mockRejectedValue(new Error('offline'));
         const { result } = await renderBoard();

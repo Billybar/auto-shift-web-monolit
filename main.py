@@ -19,7 +19,8 @@ from app.services import demo_service
 # Import Routers
 from app.api import endpoints_auth, endpoints_employees, endpoints_shift_definitions, endpoints_organizations, endpoints_clients, \
     endpoints_locations, endpoints_constraints, endpoints_assignments, endpoints_users, endpoints_positions, \
-    endpoints_constraint_groups, endpoints_demo, endpoints_external_accounts, endpoints_yalam_export
+    endpoints_constraint_groups, endpoints_demo, endpoints_external_accounts, endpoints_yalam_export, \
+    endpoints_schedule_copies
 
 import logging
 
@@ -108,6 +109,7 @@ app.include_router(endpoints_employees.router, prefix="/api/employees", tags=["E
 app.include_router(endpoints_shift_definitions.router, prefix="/api/shift-definitions", tags=["Shift Definitions"])
 app.include_router(endpoints_constraints.router, prefix="/api/constraints", tags=["Constraints"])
 app.include_router(endpoints_assignments.router, prefix="/api/assignments", tags=["Assignments"])
+app.include_router(endpoints_schedule_copies.router, prefix="/api/schedule-copies", tags=["Schedule Copies"])
 app.include_router(endpoints_users.router, prefix="/api/users", tags=["Users"])
 app.include_router(endpoints_positions.router, prefix="/api/positions", tags=["Positions"])
 app.include_router(endpoints_constraint_groups.router, prefix="/api/constraint-groups", tags=["Constraint Groups"])
