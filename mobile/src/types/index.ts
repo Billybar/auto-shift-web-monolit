@@ -330,6 +330,7 @@ export interface LocationWeights {
     secondary_position: number;
     prefer_to: number;
     weekend_fairness?: number;
+    position_fairness?: number;
 }
 
 // Error body returned by the API. `detail` is a developer-facing string, or a list of

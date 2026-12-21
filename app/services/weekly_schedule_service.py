@@ -1,4 +1,5 @@
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -100,7 +101,8 @@ def calculate_historical_states(
     """
     Calculates the historical state of all employees in a given location from the 7 days
     preceding the start_date: the streak of worked days, the nights worked in a row at the end,
-    the short rests in a row at the end, and when their last shift ended. Read from the shifts' hours, not their names.
+    the short rests in a row at the end, when their last shift ended, and their shifts per role.
+    Read from the shifts' hours, not their names.
     With honor_overrides, a row's own start/end time (when set) gives when it ended.
     The weekends worked in a row and the weekend shifts of the previous weeks come from _weekend_history.
     Raises InvalidShiftHours for a shift whose hours are invalid.
@@ -145,6 +147,7 @@ def calculate_historical_states(
             trailing_nights=_days_back(night_dates, history_end, history_start),
             trailing_short_rests=_trailing_short_rests(spans),
             last_shift_end=max(end for _, end in spans),
+            last_week_positions=dict(Counter(a.position_id for a in worked)),
         )
 
     for emp_id, (streak, weekend_shifts) in _weekend_history(db, location_id, start_date).items():

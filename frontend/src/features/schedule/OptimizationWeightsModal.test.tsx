@@ -23,6 +23,7 @@ const WEIGHTS: LocationWeights = {
     secondary_position: 12,
     weekend_fairness: 13,
     other_position: 14,
+    position_fairness: 15,
 };
 
 const REST_GAP = 'מנוחה קצרה בין משמרות';
@@ -65,6 +66,10 @@ describe('OptimizationWeightsModal', () => {
         // The two role ranks below the primary, each with its own weight
         expect(screen.getByRole('slider', { name: 'תפקיד משני' })).toHaveAttribute('aria-valuenow', '12');
         expect(screen.getByRole('slider', { name: 'תפקיד אחר' })).toHaveAttribute('aria-valuenow', '14');
+        // Splitting the shifts outside the primary role
+        expect(screen.getByRole('slider', { name: 'חלוקה הוגנת בין תפקידים' })).toHaveAttribute('aria-valuenow', '15');
+        expect(screen.getByText('משמרות מחוץ לתפקיד הראשי, יחסית ליעד המשמרות, על פני שבועיים')).toBeInTheDocument();
+        expect(screen.getByText('30%')).toBeInTheDocument();
     });
 
     it('shows a weight above the scale at its end, with its real value', () => {

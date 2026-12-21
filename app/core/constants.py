@@ -32,7 +32,18 @@ DEFAULT_LOCATION_WEIGHTS: Dict[str, int] = {
     # employee's k-th weekend shift costs weight × (their weekend shifts before + k). Keep it well below
     # target_shifts, so it changes which shifts an employee gets, not how many
     "weekend_fairness": 2,
+    # Splits the shifts outside the primary role (every role but the primary counts 1) among the
+    # employees who can take them, in proportion to their target, over the previous week and this one:
+    # an employee's k-th such shift costs about weight × POSITION_FAIRNESS_SCALE × (their such shifts
+    # last week + k - 1) / (their shifts last week + their target), so the first is free for one who had
+    # none last week. Keep weight × POSITION_FAIRNESS_SCALE below 2 × target_shifts, so it changes
+    # which role a shift is in, not how many shifts an employee gets
+    "position_fairness": 2,
 }
+
+# The position_fairness price of a share of 1: every shift of the 2 weeks outside the primary role.
+# About 2 weeks of a full-time employee, so a typical step costs weight × (shifts outside before + k - 1)
+POSITION_FAIRNESS_SCALE = 10
 
 # Each employee's level scales the location's weight for them. Keep the multipliers whole numbers:
 # the CP-SAT objective needs integers, and a fraction of a small weight (e.g. 1 × 0.5) would be

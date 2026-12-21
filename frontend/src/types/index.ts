@@ -203,6 +203,7 @@ export interface Weights {
     prefer_to: number;
     weekend_fairness: number;
     other_position: number;
+    position_fairness: number;
 }
 
 export interface WeightsUpdate {
@@ -221,6 +222,7 @@ export interface WeightsUpdate {
     prefer_to?: number;
     weekend_fairness?: number;
     other_position?: number;
+    position_fairness?: number;
 }
 
 // --------------------------------
@@ -537,6 +539,7 @@ export interface LocationWeights {
     prefer_to: number;
     weekend_fairness: number;
     other_position: number;
+    position_fairness: number;
 }
 // The external systems a constraints export comes from (backend ConstraintSource)
 export type ImportSource = 'yalam' | 'mishmarot';

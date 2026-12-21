@@ -305,6 +305,11 @@ class LocationWeights(Base):
         default=DEFAULT_LOCATION_WEIGHTS["other_position"],
         server_default=str(DEFAULT_LOCATION_WEIGHTS["other_position"]),
     )
+    position_fairness: Mapped[int] = mapped_column(
+        Integer,
+        default=DEFAULT_LOCATION_WEIGHTS["position_fairness"],
+        server_default=str(DEFAULT_LOCATION_WEIGHTS["position_fairness"]),
+    )
 
     location: Mapped["Location"] = relationship("Location", back_populates="weights")
 

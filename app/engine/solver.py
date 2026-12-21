@@ -7,7 +7,7 @@ from ortools.sat.python import cp_model
 
 from app.core import shift_timing
 from app.core.enums import ConstraintType
-from app.engine.constraints_manager import ConstraintManager, weekend_must_work, weekend_streak_reached
+from app.engine.constraints_manager import ConstraintManager, weekend_must_work, weekend_streak_reached, weekly_target
 from app.engine.coverage import CoverageModel, EngineShortage
 from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.weights import resolve_weights
@@ -239,6 +239,12 @@ class ShiftOptimizer:
         penalty_terms += coverage.role_rank_terms(
             self.primary_position, self.other_positions,
             resolved['secondary_position'], resolved['other_position'],
+        )
+        # After apply_all_constraints, which sets the daily limits
+        targets = {e.id: weekly_target(employee_settings[e.id]) for e in staffable if employee_settings.get(e.id)}
+        penalty_terms += coverage.position_fairness_terms(
+            self.primary_position, self.employee_positions, targets, employee_states,
+            resolved['position_fairness'], manager.daily_limit,
         )
         penalty = sum(penalty_terms)
         total_short = coverage.total_shortage()

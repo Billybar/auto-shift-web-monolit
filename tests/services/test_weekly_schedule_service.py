@@ -15,10 +15,10 @@ SUNDAY = datetime.date(2026, 10, 25)
 FRIDAY, SATURDAY = SUNDAY - datetime.timedelta(days=2), SUNDAY - datetime.timedelta(days=1)
 
 
-def _worked(db, location, employee, shift, on_date):
+def _worked(db, location, employee, shift, on_date, position=None):
     db.add(Assignment(
         location_id=location.id, employee_id=employee.id, shift_id=shift.id, date=on_date,
-        position_id=default_position(location).id,
+        position_id=(position or default_position(location)).id,
     ))
 
 
@@ -340,6 +340,55 @@ def test_history_counts_weekend_shifts_of_the_last_4_weeks(db_session):
     assert states[busy.id].weekend_streak == 1
     assert (states[early.id].weekend_shifts, states[early.id].weekend_streak) == (1, 0)
     assert states[none.id].weekend_shifts == 0
+
+
+def test_history_counts_last_week_shifts_per_role(db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    supervisor = make_position(db_session, location, "אחמ\"ש")
+    morning = make_shift(db_session, location)
+    employee = make_employee(db_session, location, [supervisor, general], supervisor)
+    for days_before in (7, 6):
+        _worked(db_session, location, employee, morning, SUNDAY - datetime.timedelta(days=days_before), supervisor)
+    _worked(db_session, location, employee, morning, SATURDAY, general)
+    # 8 days before: out of the week
+    _worked(db_session, location, employee, morning, SUNDAY - datetime.timedelta(days=8), general)
+    db_session.flush()
+
+    states = calculate_historical_states(db_session, location.id, SUNDAY)
+
+    assert states[employee.id].last_week_positions == {supervisor.id: 2, general.id: 1}
+
+
+def test_auto_assign_gives_the_roles_outside_the_primary_to_whoever_had_fewer_last_week(db_session):
+    """
+    Both hold supervisor (primary) and controller, with target 3, and the default weights. Last week one
+    worked 3 controller shifts and the other 3 supervisor shifts, so position_fairness gives this week's
+    3 controller shifts to the second.
+    """
+    location = make_location(db_session)
+    supervisor = make_position(db_session, location, "אחמ\"ש")
+    controller = make_position(db_session, location, "בקר", sort_order=2)
+    morning = make_shift(db_session, location)
+    had_controller, had_supervisor = (
+        make_employee(db_session, location, [supervisor, controller], supervisor, target_shifts=3) for _ in range(2)
+    )
+    for days_before in (6, 5, 4):
+        on_date = SUNDAY - datetime.timedelta(days=days_before)
+        _worked(db_session, location, had_controller, morning, on_date, controller)
+        _worked(db_session, location, had_supervisor, morning, on_date, supervisor)
+    for day in range(3):
+        for position in (supervisor, controller):
+            db_session.add(ShiftDemand(
+                shift_definition_id=morning.id, day_of_week=day, position_id=position.id, required_employees=1,
+            ))
+    db_session.flush()
+
+    result = generate_weekly_schedule(db_session, location.id, SUNDAY)
+
+    assert result.status == "OPTIMAL"
+    roles = {(a.employee_id, a.position_id) for a in result.draft_assignments}
+    assert roles == {(had_controller.id, supervisor.id), (had_supervisor.id, controller.id)}
 
 
 def test_weekend_rule_in_auto_assign_and_check(db_session):

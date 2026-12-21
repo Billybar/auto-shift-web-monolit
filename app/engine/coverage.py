@@ -1,9 +1,10 @@
 from collections import Counter
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from ortools.sat.python import cp_model
 
+from app.core.constants import POSITION_FAIRNESS_SCALE
 from app.engine.inputs import EngineAssignment, FreezeInput
 
 
@@ -26,6 +27,25 @@ def role_cost(p: int, primary: Optional[int], other: Set[int], secondary_weight:
     if primary is None or p == primary:
         return 0
     return other_weight if p in other else secondary_weight
+
+
+def position_fairness_step_costs(weight: int, before: int, last_week: int, target: int, steps: int) -> List[int]:
+    """
+    The position_fairness price of an employee's 1st … steps-th shift outside their primary role this
+    week: weight × POSITION_FAIRNESS_SCALE × (before + k - 1) / (last_week + target), rounded half up.
+    `before` is their shifts outside the primary role last week and `last_week` all their shifts last week.
+
+    The price grows with their share of shifts outside the primary over the 2 weeks, so the cheapest
+    split gives everyone about the same share. The share is measured against the target, a constant,
+    rather than the shifts actually worked, so the model stays linear; the split is off by how far
+    someone ends up from their target. The share before the k-th shift (k - 1, not k) is what is priced,
+    so the first one is free for an employee who had none last week: the rule spreads those shifts
+    without pushing everyone back into their primary role on top of secondary_position. The costs
+    never decrease with k.
+    """
+    denominator = max(last_week + target, 1)
+    numerator = weight * POSITION_FAIRNESS_SCALE
+    return [(2 * numerator * (before + k - 1) + denominator) // (2 * denominator) for k in range(1, steps + 1)]
 
 
 class CoverageModel:
@@ -131,6 +151,53 @@ class CoverageModel:
             cost = role_cost(p, primary_position.get(e), other_positions.get(e, set()), secondary_weight, other_weight)
             if cost > 0:
                 terms.append(x * cost)
+        return terms
+
+    def position_fairness_terms(
+        self,
+        primary_position: Dict[int, Optional[int]],
+        employee_positions: Dict[int, Set[int]],
+        targets: Dict[int, int],
+        employee_states: Dict[int, object],
+        weight: int,
+        daily_limit: Callable[[int, int], int],
+    ) -> list:
+        """
+        A rising price per shift outside the primary role (position_fairness_step_costs), so those
+        shifts are split among the employees who can take them in proportion to their targets, over the
+        previous week (EmployeeHistoricalState.last_week_positions) and this one. Every role but the
+        primary counts 1.
+
+        Only an employee with an active primary role, another active role and a target (`targets`:
+        employee_id -> weekly target, for those with settings) takes part. One who holds only the primary
+        has nothing to split, and one without a primary prefers no role, as in role_cost.
+        Frozen cards outside the primary count toward the load; nothing here is hard, so a freeze stays
+        feasible. daily_limit(e, d) caps the shifts per day, as in ConstraintManager.
+        """
+        if weight <= 0:
+            return []
+        # employee_id -> day -> the (shift, x) of their roles other than the primary
+        outside: Dict[int, Dict[int, List[Tuple[int, cp_model.IntVar]]]] = {}
+        for (e, d, s, p), x in self.role_vars.items():
+            primary = primary_position.get(e)
+            if primary is None or p == primary or e not in targets:
+                continue
+            if not employee_positions.get(e, set()) - {primary}:
+                continue
+            outside.setdefault(e, {}).setdefault(d, []).append((s, x))
+
+        terms = []
+        for e, by_day in sorted(outside.items()):
+            primary = primary_position[e]
+            last_week = getattr(employee_states.get(e), 'last_week_positions', None) or {}
+            before = sum(count for p, count in last_week.items() if p != primary)
+            # One step per shift outside the primary the daily limits allow (one role per shift); the
+            # steps' costs never decrease, so the minimizer takes the cheap ones first and no ordering is needed
+            most = sum(min(daily_limit(e, d), len({s for s, _ in cells})) for d, cells in by_day.items())
+            costs = position_fairness_step_costs(weight, before, sum(last_week.values()), targets[e], most)
+            steps = [self.model.NewBoolVar(f'position_fairness_e{e}_k{k}') for k in range(1, most + 1)]
+            self.model.Add(sum(steps) == sum(x for cells in by_day.values() for _, x in cells))
+            terms.extend(step * cost for step, cost in zip(steps, costs) if cost > 0)
         return terms
 
     def extract(self, solver: cp_model.CpSolver) -> Tuple[List[EngineAssignment], List[EngineShortage]]:

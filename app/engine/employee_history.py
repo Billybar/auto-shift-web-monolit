@@ -1,5 +1,5 @@
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Dict, Optional
 
 @dataclass
 class EmployeeHistoricalState:
@@ -23,3 +23,6 @@ class EmployeeHistoricalState:
     weekend_streak: int = 0
     # Weekend shifts worked in the WEEKEND_FAIRNESS_WEEKS weeks before the week (for the weekend_fairness weight)
     weekend_shifts: int = 0
+    # position_id -> shifts worked in that role in the 7 days before the week (for the
+    # position_fairness weight, which reads them with the employee's current primary role)
+    last_week_positions: Dict[int, int] = field(default_factory=dict)

@@ -16,6 +16,14 @@ CATEGORY_LIMITS = (
 )
 
 
+def weekly_target(settings) -> int:
+    """The shifts an employee should get in a week: target_shifts when set, else the middle of min and max."""
+    target = getattr(settings, 'target_shifts', None)
+    if target is not None:
+        return target
+    return (settings.min_shifts_per_week + settings.max_shifts_per_week) // 2
+
+
 def weekend_streak_reached(state: Optional[EmployeeHistoricalState], rules: LocationRulesInput) -> bool:
     """
     True when the location limits weekends in a row (limit_weekend_streak) and the employee worked
@@ -112,7 +120,7 @@ class ConstraintManager:
         """How far the weekly minimums and must_work marks are missed. Always 0 without a freeze."""
         return sum(self.min_shifts_slack.values()) + sum(slack for _, slack in self.must_work_slack)
 
-    def _daily_limit(self, emp_id: int, d: int) -> int:
+    def daily_limit(self, emp_id: int, d: int) -> int:
         """
         One shift a day (2 for an employee whose double_shift_pref allows it), or the frozen cards
         of that day when there are more.
@@ -121,7 +129,7 @@ class ConstraintManager:
 
     def _most_shifts(self, emp_id: int) -> int:
         """The most shifts the daily limits allow in the week (num_days without a freeze)."""
-        return sum(self._daily_limit(emp_id, d) for d in range(self.num_days))
+        return sum(self.daily_limit(emp_id, d) for d in range(self.num_days))
 
     def _mark_variables(self, constraint: WeeklyConstraintInput) -> list:
         """The shift variables of the mark's shifts that day (shifts the model doesn't have are skipped)."""
@@ -146,7 +154,7 @@ class ConstraintManager:
             return self.shift_vars[(emp_id, d, shift_ids[0])]
         works = self.model.NewBoolVar(f'{category.value}_e{emp_id}_d{d}')
         variables = [self.shift_vars[(emp_id, d, s)] for s in shift_ids]
-        if self._daily_limit(emp_id, d) > 1:
+        if self.daily_limit(emp_id, d) > 1:
             self.model.AddMaxEquality(works, variables)
         else:
             self.model.Add(works == sum(variables))
@@ -213,7 +221,7 @@ class ConstraintManager:
         for emp in self.employees:
             for d in range(self.num_days):
                 self.model.Add(
-                    sum(self.shift_vars[(emp.id, d, s.id)] for s in self.shifts) <= self._daily_limit(emp.id, d)
+                    sum(self.shift_vars[(emp.id, d, s.id)] for s in self.shifts) <= self.daily_limit(emp.id, d)
                 )
 
         # 3. Weekly Limits (from EmployeeSettings)
@@ -388,8 +396,7 @@ class ConstraintManager:
 
             if settings:
                 # 2. Target Shifts Delta calculation
-                # Use explicit target_shifts if available, otherwise fallback to the average
-                target = settings.target_shifts if getattr(settings, 'target_shifts', None) is not None else (settings.min_shifts_per_week + settings.max_shifts_per_week) // 2
+                target = weekly_target(settings)
 
                 all_emp_shifts = [self.shift_vars[(emp.id, d, s.id)] for d in range(self.num_days) for s in self.shifts]
                 total_worked = sum(all_emp_shifts)
@@ -459,7 +466,7 @@ class ConstraintManager:
             variables = self._mark_variables(constraint)
             if not variables:
                 continue
-            if len(variables) > 1 and self._daily_limit(constraint.employee_id, constraint.day_idx) > 1:
+            if len(variables) > 1 and self.daily_limit(constraint.employee_id, constraint.day_idx) > 1:
                 got = self.model.NewBoolVar(f'prefer_to_{index}')
                 self.model.AddMaxEquality(got, variables)
                 objective_terms.append((1 - got) * w['PREFER_TO'])
@@ -496,7 +503,7 @@ class ConstraintManager:
             before = state.weekend_shifts if state else 0
             # One step per weekend shift the daily limits allow; the steps' costs rise, so the
             # minimizer always takes the cheap ones first and no ordering is needed
-            most = sum(min(self._daily_limit(emp.id, d), count) for d, count in cells_per_day.items())
+            most = sum(min(self.daily_limit(emp.id, d), count) for d, count in cells_per_day.items())
             steps = [self.model.NewBoolVar(f'weekend_e{emp.id}_k{k}') for k in range(1, most + 1)]
             self.model.Add(sum(steps) == sum(self.shift_vars[(emp.id, d, s)] for d, s in cells))
             terms.extend(step * (emp_weight * (before + k)) for k, step in enumerate(steps, start=1))

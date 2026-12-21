@@ -154,6 +154,7 @@ class LocationWeightsBase(BaseModel):
     prefer_to: int = Field(default=DEFAULT_LOCATION_WEIGHTS["prefer_to"], ge=0)
     weekend_fairness: int = Field(default=DEFAULT_LOCATION_WEIGHTS["weekend_fairness"], ge=0)
     other_position: int = Field(default=DEFAULT_LOCATION_WEIGHTS["other_position"], ge=0)
+    position_fairness: int = Field(default=DEFAULT_LOCATION_WEIGHTS["position_fairness"], ge=0)
 
 class LocationWeightsUpdate(LocationWeightsBase):
     """
