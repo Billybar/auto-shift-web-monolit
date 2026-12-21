@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
 from app.core.database import get_db
+from app.core.enums import ErrorCode
+from app.core.errors import AppError
 from app.core.models import User
 from app.core.schemas import (
     Token, ForgotPasswordRequest, ResetPasswordRequest, MessageResponse, normalize_email,
@@ -30,6 +32,17 @@ def login_for_access_token(
     # The OAuth2 standard forces the field name 'username' from the client, but it contains the email.
     # It bypasses the Pydantic schemas, so normalize it here to match the stored lowercase form.
     email = normalize_email(form_data.username)
+
+    # Too many failures on this account: refuse before checking, so guessing gets nowhere.
+    # Counted per email (not per IP), so it holds whatever proxy is in front of the app.
+    if auth_service.login_blocked(email):
+        logger.warning("Login refused: too many failed sign-ins")
+        raise AppError(
+            ErrorCode.AUTH_RATE_LIMITED,
+            "Too many failed sign-ins, try again later",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
     stmt = select(User).where(User.email == email)
     user = db.execute(stmt).scalar_one_or_none()
 
@@ -43,6 +56,7 @@ def login_for_access_token(
             logger.warning("Login failed: wrong password for user_id=%s", user.id)
 
     if not password_ok:
+        auth_service.record_login_failure(email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password", # Updated error message for accuracy
@@ -50,6 +64,7 @@ def login_for_access_token(
         )
 
     # 3. Generate the token
+    auth_service.clear_login_failures(email)
     return auth_service.issue_token(user)
 
 
@@ -76,11 +91,16 @@ def forgot_password(
     stmt = select(User).where(User.email == payload.email)
     user = db.execute(stmt).scalar_one_or_none()
 
-    # If user exists, generate OTP and schedule email
+    # If user exists, generate OTP and schedule email, up to OTP_REQUESTS_PER_DAY a day.
+    # Over the limit the live code stays as it is and the answer is the same.
     if user:
-        otp = auth_service.create_password_reset_otp(db, user)
-        background_tasks.add_task(auth_service.send_password_reset_email, user.email, otp)
-    
+        if auth_service.allow_otp_request(user.email):
+            otp = auth_service.create_password_reset_otp(db, user)
+            db.commit()
+            background_tasks.add_task(auth_service.send_password_reset_email, user.email, otp)
+        else:
+            logger.warning("Password reset code not sent: daily limit reached for user_id=%s", user.id)
+
     # Always return the same response for security parity (prevent email enumeration)
     return MessageResponse(
         message="If that email address is in our database, we will send you an email to reset your password."
@@ -111,6 +131,8 @@ def reset_password(
     is_valid = auth_service.verify_and_clear_otp(db, user, payload.otp)
     
     if not is_valid:
+        # Keep the wrong guess counted (or the code cleared) before refusing
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid OTP or expired."

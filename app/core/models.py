@@ -667,6 +667,8 @@ class User(Base):
     # Password reset fields
     reset_otp: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     reset_otp_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Wrong guesses of the current code; at auth_service.OTP_MAX_ATTEMPTS the code is cleared
+    reset_otp_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     # Embedded in every JWT as 'ver'; bumping it invalidates all of the user's existing tokens
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

@@ -81,7 +81,7 @@ describe('PasswordResetPage', () => {
         await user.type(screen.getByLabelText('סיסמא חדשה'), 'newpass123');
         await user.click(screen.getByRole('button', { name: 'איפוס סיסמא' }));
 
-        expect(await screen.findByText('הקוד שגוי או פג תוקפו.')).toBeInTheDocument();
+        expect(await screen.findByText('הקוד שגוי או פג תוקפו. אם ניסית כמה פעמים, בקש קוד חדש.')).toBeInTheDocument();
         expect(screen.getByLabelText('קוד אימות')).toHaveValue('123456');
     });
 

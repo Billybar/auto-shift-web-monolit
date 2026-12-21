@@ -735,6 +735,7 @@ export type ErrorCode =
     | 'shift_invalid_hours'
     | 'shift_in_use'
     | 'demo_limit_reached'
+    | 'auth_rate_limited'
     | 'email_taken'
     | 'user_scope_invalid'
     | 'user_self_change_forbidden'

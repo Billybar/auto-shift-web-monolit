@@ -11,7 +11,7 @@ const OTP_LENGTH = 6;
 const MIN_PASSWORD_LENGTH = 8;
 
 // On this endpoint 400 means the code is wrong or expired (same wording as the mobile app)
-const CONFIRM_ERRORS = { byStatus: { 400: 'הקוד שגוי או פג תוקפו.' } };
+const CONFIRM_ERRORS = { byStatus: { 400: 'הקוד שגוי או פג תוקפו. אם ניסית כמה פעמים, בקש קוד חדש.' } };
 
 /**
  * The password reset flow: ask for a code by email, then send the code with the new password.

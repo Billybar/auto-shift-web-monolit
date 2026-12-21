@@ -66,7 +66,7 @@ export default function ResetPasswordScreen() {
       // logError leaves out the request, which here carries the code and the new password
       logError('Reset failed:', err);
       // On this endpoint 400 means the code is wrong or expired; offline or a server error is explained as such
-      setError(toAppError(err, { byStatus: { 400: 'הקוד שגוי או פג תוקפו.' } }).message);
+      setError(toAppError(err, { byStatus: { 400: 'הקוד שגוי או פג תוקפו. אם ניסית כמה פעמים, בקש קוד חדש.' } }).message);
     } finally {
       setIsLoading(false);
     }

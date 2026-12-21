@@ -56,8 +56,13 @@ export default function LoginScreen() {
     } catch (error) {
       // logError leaves out the request, which here carries the password
       logError('Login error:', error);
-      // Only a 401 means wrong credentials; offline or a server error is explained as such
-      setFormError(toAppError(error, { byStatus: { 401: 'אימייל או סיסמה אינם נכונים.' } }).message);
+      // Only a 401 means wrong credentials, and a 429 too many of them; offline or a server error is explained as such
+      setFormError(toAppError(error, {
+        byStatus: {
+          401: 'אימייל או סיסמה אינם נכונים.',
+          429: 'בוצעו יותר מדי ניסיונות התחברות שגויים. נסה שוב בעוד כרבע שעה.',
+        },
+      }).message);
     }
   };
 

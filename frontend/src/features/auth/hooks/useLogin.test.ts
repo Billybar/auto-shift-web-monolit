@@ -55,6 +55,16 @@ describe('useLogin', () => {
         expect(login).not.toHaveBeenCalled();
     });
 
+    it('says to wait when the account is blocked after too many failures', async () => {
+        vi.mocked(loginUser).mockRejectedValue(apiError(429, 'auth_rate_limited'));
+        const { result, login } = renderLogin();
+
+        await act(() => result.current.submit('dana@example.com', 'secret'));
+
+        await vi.waitFor(() => expect(result.current.error).toBe('בוצעו יותר מדי ניסיונות התחברות שגויים. נסה שוב בעוד כרבע שעה.'));
+        expect(login).not.toHaveBeenCalled();
+    });
+
     it("doesn't blame the password for a network problem", async () => {
         vi.mocked(loginUser).mockRejectedValue(networkError());
         const { result } = renderLogin();

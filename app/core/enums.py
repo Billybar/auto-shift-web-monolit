@@ -97,6 +97,7 @@ class ErrorCode(str, enum.Enum):
     SHIFT_INVALID_HOURS = "shift_invalid_hours"
     SHIFT_IN_USE = "shift_in_use"
     DEMO_LIMIT_REACHED = "demo_limit_reached"
+    AUTH_RATE_LIMITED = "auth_rate_limited"
     EMAIL_TAKEN = "email_taken"
     USER_SCOPE_INVALID = "user_scope_invalid"
     USER_SELF_CHANGE_FORBIDDEN = "user_self_change_forbidden"

@@ -77,7 +77,7 @@ describe('usePasswordReset', () => {
 
         act(() => result.current.confirm(EMAIL, '123456', 'new-password'));
 
-        await vi.waitFor(() => expect(result.current.error).toBe('הקוד שגוי או פג תוקפו.'));
+        await vi.waitFor(() => expect(result.current.error).toBe('הקוד שגוי או פג תוקפו. אם ניסית כמה פעמים, בקש קוד חדש.'));
         expect(result.current.step).toBe('OTP_INPUT');
     });
 });

@@ -79,6 +79,7 @@ const MESSAGES_BY_CODE: Record<ErrorCode, string | ((params: Record<string, unkn
         `לשעות של המשמרת${params.shift_name ? ` "${String(params.shift_name)}"` : ''} אין ערך תקין. יש להגדיר שעת התחלה ושעת סיום בפורמט HH:MM, ושתהיינה שונות זו מזו.`,
     shift_in_use: 'המשמרת משובצת בסידורי עבודה קיימים, ולכן אי אפשר למחוק אותה.',
     demo_limit_reached: 'נוצרו יותר מדי סביבות הדגמה. נסה שוב מאוחר יותר.',
+    auth_rate_limited: 'בוצעו יותר מדי ניסיונות התחברות שגויים. נסה שוב בעוד כרבע שעה.',
     email_taken: 'כתובת המייל כבר קיימת במערכת',
     user_scope_invalid: 'ההרשאות שנבחרו אינן תקינות. למנהל ולסדרן יש לבחור ארגון ולפחות לקוח או אתר אחד מאותו ארגון.',
     user_self_change_forbidden: 'לא ניתן למחוק את החשבון שלך או לשנות את ההרשאה שלך.',
