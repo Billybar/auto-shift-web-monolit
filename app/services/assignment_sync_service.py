@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import models, schemas
-from app.core.enums import ErrorCode
+from app.core.enums import ErrorCode, PositionRank
 from app.core.errors import AppError
 from app.services import shift_demand_service
 
@@ -72,6 +72,10 @@ def validate_items(
             raise SyncValidationError(f"Position {a.position_id} does not belong to this location")
 
 
+# Ties between open roles go to the employee's most wanted rank
+_RANK_PREFERENCE = {PositionRank.PRIMARY: 2, PositionRank.SECONDARY: 1, PositionRank.OTHER: 0}
+
+
 def _infer_position(
     employee_id: int,
     shift_id: int,
@@ -82,7 +86,8 @@ def _infer_position(
 ) -> int:
     """
     Role for a new row sent without one:
-    1. the employee's active role with the largest open gap in that shift and date;
+    1. the employee's active role with the largest open gap in that shift and date (ties: by rank,
+       primary, then secondary, then other, then by sort_order);
     2. otherwise their primary role;
     3. otherwise their first role by sort_order (active roles first).
     """
@@ -95,7 +100,7 @@ def _infer_position(
             params={"employee_id": employee_id},
         )
     active = [link for link in employee_links if link.position.is_active]
-    primary = next((link for link in employee_links if link.is_primary), None)
+    primary = next((link for link in employee_links if link.rank == PositionRank.PRIMARY), None)
 
     def gap(link: models.EmployeePosition) -> int:
         cell = demand.get((shift_id, on_date, link.position_id))
@@ -103,8 +108,9 @@ def _infer_position(
 
     open_roles = [link for link in active if gap(link) > 0]
     if open_roles:
-        # Ties go to the primary role, then to sort order
-        best = max(open_roles, key=lambda link: (gap(link), link.is_primary, -link.position.sort_order, -link.position_id))
+        best = max(open_roles, key=lambda link: (
+            gap(link), _RANK_PREFERENCE[link.rank], -link.position.sort_order, -link.position_id
+        ))
         return best.position_id
     if primary is not None and primary.position.is_active:
         return primary.position_id

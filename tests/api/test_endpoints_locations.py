@@ -175,6 +175,23 @@ def test_weekend_fairness_weight_round_trips_and_refuses_negative(client, db_ses
     assert negative.status_code == 422
 
 
+def test_other_position_weight_round_trips(client, db_session):
+    """other_position starts at its default, above secondary_position, and can be changed."""
+    app.dependency_overrides[get_current_admin_user] = override_get_current_admin_user
+    app.dependency_overrides[get_current_user] = override_get_current_admin_user
+    app.dependency_overrides[get_current_scheduler_user] = override_get_current_admin_user
+    location_id = create_location_via_api(client, db_session, "Ranks Loc")
+
+    before = client.get(f"/api/locations/{location_id}/weights")
+    changed = client.put(f"/api/locations/{location_id}/weights", json={"other_position": 11})
+    app.dependency_overrides.clear()
+
+    assert before.json()["other_position"] == DEFAULT_LOCATION_WEIGHTS["other_position"] == 6
+    assert before.json()["other_position"] > before.json()["secondary_position"]
+    assert changed.status_code == 200
+    assert changed.json()["other_position"] == 11
+
+
 def test_update_location_weights_not_found(client, db_session):
     """
     Ensure the API returns a 404 error if trying to update weights for a non-existent location.

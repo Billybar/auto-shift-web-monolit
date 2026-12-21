@@ -22,6 +22,7 @@ const WEIGHTS: LocationWeights = {
     prefer_to: 11,
     secondary_position: 12,
     weekend_fairness: 13,
+    other_position: 14,
 };
 
 const REST_GAP = 'מנוחה קצרה בין משמרות';
@@ -61,6 +62,9 @@ describe('OptimizationWeightsModal', () => {
         expect(screen.getByRole('slider', { name: REST_GAP })).toHaveAttribute('aria-valuenow', '10');
         expect(screen.getByRole('slider', { name: 'חלוקה שווה של משמרות סופ״ש' })).toHaveAttribute('aria-valuenow', '13');
         expect(screen.getByText('26%')).toBeInTheDocument();
+        // The two role ranks below the primary, each with its own weight
+        expect(screen.getByRole('slider', { name: 'תפקיד משני' })).toHaveAttribute('aria-valuenow', '12');
+        expect(screen.getByRole('slider', { name: 'תפקיד אחר' })).toHaveAttribute('aria-valuenow', '14');
     });
 
     it('shows a weight above the scale at its end, with its real value', () => {

@@ -7,6 +7,7 @@ import IconButton from '@/components/ui/IconButton';
 import { toCssColor } from '@/lib/color';
 import type { Assignment, Employee, Position, ShiftDefinition, WeeklyConstraint } from '@/types';
 import PositionBadge from '@/features/positions/PositionBadge';
+import { positionRank } from '@/features/positions/positionRank';
 import type { DragPayload } from './hooks/scheduleEdits';
 import FreezeToggle from './components/FreezeToggle';
 
@@ -243,7 +244,7 @@ export default function SidebarEmployeeRow({
         {showPositions && heldPositions.length > 0 && (
             <div className="flex flex-wrap gap-0.5 mt-0.5 px-0.5">
                 {heldPositions.map(position => (
-                    <PositionBadge key={position.id} position={position} isPrimary={position.id === emp.primary_position_id} size="xs" />
+                    <PositionBadge key={position.id} position={position} rank={positionRank(emp, position.id)} size="xs" />
                 ))}
             </div>
         )}

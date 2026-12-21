@@ -11,7 +11,7 @@ DEFAULT_POSITION = 1
 # Weights that make every penalty zero except the ones a test turns on
 QUIET = dict(target_shifts=0, rest_gap=0, two_rest_gaps=0,consecutive_nights=0, two_consecutive_nights=0, max_nights=0, max_mornings=0,
              max_evenings=0, min_nights=0, min_mornings=0, min_evenings=0, secondary_position=0, prefer_to=0,
-             weekend_fairness=0)
+             weekend_fairness=0, other_position=0)
 
 
 def shift(shift_id: int, start: str, end: str) -> ShiftDefinition:
@@ -37,6 +37,7 @@ def solve(
     constraints: Optional[list] = None,
     positions: Optional[Dict[int, Set[int]]] = None,
     primary: Optional[Dict[int, Optional[int]]] = None,
+    other: Optional[Dict[int, Set[int]]] = None,
     num_days: int = 7,
     max_time_seconds: float = 10.0,
     freeze: Optional[FreezeInput] = None,
@@ -45,7 +46,7 @@ def solve(
     """
     Runs the full two-phase solve.
     `demand` keys are (shift_id, day_idx, position_id), or (shift_id, day_idx) for DEFAULT_POSITION.
-    By default every employee holds DEFAULT_POSITION as their primary role.
+    By default every employee holds DEFAULT_POSITION as their primary role, and no role is ranked other.
     """
     full_demand: Dict[Tuple[int, int, int], int] = {}
     for key, required in demand.items():
@@ -58,7 +59,7 @@ def solve(
     optimizer = ShiftOptimizer(
         employees, shifts, weights, full_demand, positions, primary,
         weekly_constraints=constraints, num_days=num_days, max_time_seconds=max_time_seconds, num_workers=4,
-        freeze=freeze, rules=rules,
+        freeze=freeze, rules=rules, other_positions=other,
     )
     return optimizer.solve(settings or {}, states or {})
 

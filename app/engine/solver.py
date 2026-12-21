@@ -111,6 +111,7 @@ class ShiftOptimizer:
         num_workers: int = 8,
         freeze: Optional[FreezeInput] = None,
         rules: Optional[LocationRulesInput] = None,
+        other_positions: Optional[Dict[int, Set[int]]] = None,
     ):
         """
         :param shifts: ShiftDefinitions with valid hours, in any order (the rules read each shift's hours)
@@ -121,6 +122,9 @@ class ShiftOptimizer:
             prefer_to is a soft wish for one of them
         :param freeze: the parts of the current board to leave as they are; None when nothing is frozen
         :param rules: the location's hard rules; None means the defaults
+        :param other_positions: employee_id -> their active roles ranked other (PositionRank.OTHER),
+            which cost the other_position weight; every role that is neither primary nor other is
+            secondary. None means none ranked other
         """
         self.employees = [e for e in employees if getattr(e, 'is_active', True)]
         self.shifts = shifts
@@ -128,6 +132,7 @@ class ShiftOptimizer:
         self.demand = demand
         self.employee_positions = employee_positions
         self.primary_position = primary_position
+        self.other_positions = other_positions or {}
         self.weekly_constraints = list(weekly_constraints or [])
         self.num_days = num_days
         self.max_time_seconds = max_time_seconds
@@ -230,8 +235,10 @@ class ShiftOptimizer:
             num_days=self.num_days, min_shift_caps=caps, freeze=self.freeze, rules=self.rules,
         )
         penalty_terms = manager.apply_all_constraints(employee_settings, employee_states, constraints)
-        penalty_terms += coverage.secondary_terms(
-            self.primary_position, resolve_weights(self.weights)['secondary_position']
+        resolved = resolve_weights(self.weights)
+        penalty_terms += coverage.role_rank_terms(
+            self.primary_position, self.other_positions,
+            resolved['secondary_position'], resolved['other_position'],
         )
         penalty = sum(penalty_terms)
         total_short = coverage.total_shortage()

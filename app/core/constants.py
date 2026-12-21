@@ -19,8 +19,12 @@ DEFAULT_LOCATION_WEIGHTS: Dict[str, int] = {
     "min_nights": 1,
     "min_mornings": 1,
     "min_evenings": 1,
-    # Per shift worked in a role other than the employee's primary one
+    # Per shift worked in a role the employee has ranked secondary (any role but the primary, by default)
     "secondary_position": 3,
+    # Per shift worked in a role the employee has ranked other: the least wanted. Keep it above
+    # secondary_position and below target_shifts, so it changes which role a shift is in, not how many
+    # shifts an employee gets
+    "other_position": 6,
     # Per "prefer to work" mark the employee didn't get. Keep it below target_shifts, so a preference
     # changes which shifts an employee gets, not how many
     "prefer_to": 5,

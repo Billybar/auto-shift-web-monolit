@@ -56,6 +56,10 @@ const INACTIVE = testEmployee(2, {
     user: { id: 102, email: 'employee2@example.com', first_name: 'אבי', last_name: 'לוי', created_at: '2026-01-01T00:00:00' },
 });
 
+// The medal of a role's rank in the role picker: 'ראשי', 'משני' or 'אחר'
+const rankMedal = (roleName: string, rankName: string, scope: HTMLElement = document.body) =>
+    within(within(scope).getByRole('radiogroup', { name: `דרגת ${roleName}` })).getByRole('radio', { name: rankName });
+
 const employeeRow = async (name: string) => (await screen.findByText(name)).closest('tr')!;
 const rowNames = () => screen.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1].textContent);
 
@@ -143,8 +147,9 @@ describe('EmployeesPage', () => {
         await user.click(within(dialog).getByRole('button', { name: 'role 1' }));
 
         expect(within(dialog).getByRole('button', { name: 'role 1' })).toHaveAttribute('aria-pressed', 'true');
-        expect(within(dialog).getByRole('button', { name: 'role 1 הוא התפקיד הראשי' })).toBeDisabled();
-        expect(within(dialog).getByText('הכוכב מסמן את התפקיד הראשי, שהשיבוץ האוטומטי מעדיף')).toBeInTheDocument();
+        expect(rankMedal('role 1', 'ראשי', dialog)).toHaveAttribute('aria-checked', 'true');
+        // The legend says what the medals mean
+        expect(within(within(dialog).getByRole('list', { name: 'דרגות תפקיד' })).getByText('ראשי: השיבוץ האוטומטי מעדיף אותו')).toBeInTheDocument();
 
         await user.click(within(dialog).getByRole('button', { name: 'שמור' }));
 
@@ -156,8 +161,32 @@ describe('EmployeesPage', () => {
             password: '1-8',
             position_ids: [1],
             primary_position_id: 1,
+            other_position_ids: [],
         }));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('saves a role ranked other', async () => {
+        const { user } = renderWithProviders(<EmployeesPage />);
+        await screen.findByText('עובד 1');
+        await user.click(screen.getByRole('button', { name: 'הוספת עובד' }));
+
+        await user.type(screen.getByLabelText('שם פרטי'), 'רון');
+        await user.type(screen.getByLabelText('שם משפחה'), 'לוי');
+        await user.type(screen.getByLabelText('מייל'), 'ron@example.com');
+        await user.type(screen.getByLabelText('סיסמא'), '1-8');
+        await user.click(screen.getByRole('button', { name: 'role 1' }));
+        await user.click(screen.getByRole('button', { name: 'role 2' }));
+        // A role added after the primary starts as secondary
+        expect(rankMedal('role 2', 'משני')).toHaveAttribute('aria-checked', 'true');
+        await user.click(rankMedal('role 2', 'אחר'));
+        await user.click(screen.getByRole('button', { name: 'שמור' }));
+
+        await waitFor(() => expect(createEmployee).toHaveBeenCalledWith(expect.objectContaining({
+            position_ids: [1, 2],
+            primary_position_id: 1,
+            other_position_ids: [2],
+        })));
     });
 
     it("saves a new employee's optional details", async () => {
@@ -187,6 +216,7 @@ describe('EmployeesPage', () => {
             shiftorg_id: null,
             position_ids: [],
             primary_position_id: null,
+            other_position_ids: [],
         })));
     });
 
@@ -197,13 +227,14 @@ describe('EmployeesPage', () => {
 
         await user.click(screen.getByRole('button', { name: 'role 1' }));
         await user.click(screen.getByRole('button', { name: 'role 2' }));
-        await user.click(screen.getByRole('button', { name: 'הגדר את role 2 כתפקיד ראשי' }));
-        expect(screen.getByRole('button', { name: 'role 2 הוא התפקיד הראשי' })).toBeDisabled();
+        await user.click(rankMedal('role 2', 'ראשי'));
+        expect(rankMedal('role 2', 'ראשי')).toHaveAttribute('aria-checked', 'true');
+        expect(rankMedal('role 1', 'משני')).toHaveAttribute('aria-checked', 'true');
 
         await user.click(screen.getByRole('button', { name: 'role 2' }));
 
         expect(screen.getByRole('button', { name: 'role 2' })).toHaveAttribute('aria-pressed', 'false');
-        expect(screen.getByRole('button', { name: 'role 1 הוא התפקיד הראשי' })).toBeInTheDocument();
+        expect(rankMedal('role 1', 'ראשי')).toHaveAttribute('aria-checked', 'true');
     });
 
     it('says when the location has no roles to pick', async () => {

@@ -51,6 +51,7 @@ export const testEmployee = (id: number, overrides: Partial<Employee> = {}): Emp
     is_active: true,
     position_ids: [],
     primary_position_id: null,
+    other_position_ids: [],
     ...overrides,
 });
 

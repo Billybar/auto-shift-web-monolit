@@ -167,6 +167,8 @@ class WeekInputs:
     demand: Dict[Tuple[int, int, int], int]
     employee_positions: Dict[int, Set[int]]
     primary_position: Dict[int, int]
+    # employee_id -> their active roles ranked other (PositionRank.OTHER)
+    other_positions: Dict[int, Set[int]]
     settings: Dict[int, models.EmployeeSettings]
     weekly_constraints: List[WeeklyConstraintInput]
     states: Dict[int, EmployeeHistoricalState]
@@ -217,10 +219,14 @@ def _load_week_inputs(
     ).scalars().all())
     employee_positions: Dict[int, Set[int]] = {}
     primary_position: Dict[int, int] = {}
+    other_positions: Dict[int, Set[int]] = {}
     for emp in employees:
         employee_positions[emp.id] = {link.position_id for link in emp.position_links if link.position_id in active_position_ids}
         if emp.primary_position_id in active_position_ids:
             primary_position[emp.id] = emp.primary_position_id
+        other = {pid for pid in emp.other_position_ids if pid in active_position_ids}
+        if other:
+            other_positions[emp.id] = other
     if require_staff and not any(employee_positions.values()):
         raise AppError(
             ErrorCode.SCHEDULE_NO_STAFFABLE_EMPLOYEES,
@@ -295,6 +301,7 @@ def _load_week_inputs(
         demand=demand,
         employee_positions=employee_positions,
         primary_position=primary_position,
+        other_positions=other_positions,
         settings=emp_settings_dict,
         weekly_constraints=weekly_constraints,
         states=employee_states_dict,
@@ -381,6 +388,7 @@ def generate_weekly_schedule(
         demand=inputs.demand,
         employee_positions=inputs.employee_positions,
         primary_position=inputs.primary_position,
+        other_positions=inputs.other_positions,
         weekly_constraints=inputs.weekly_constraints,
         num_days=num_days,
         max_time_seconds=config.SOLVER_MAX_SECONDS,

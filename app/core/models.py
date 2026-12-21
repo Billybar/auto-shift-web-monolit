@@ -10,8 +10,8 @@ from app.core import shift_timing
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS, DEFAULT_POSITION_COLOR, MAX_SCHEDULE_COPIES
 from app.core.database import Base
 from app.core.enums import (
-    ConstraintSource, ConstraintType, DoubleShiftPreference, RoleEnum, ShiftCategory, SoftPreference,
-    WeekendPreference, WorkStreakScope,
+    ConstraintSource, ConstraintType, DoubleShiftPreference, PositionRank, RoleEnum, ShiftCategory,
+    SoftPreference, WeekendPreference, WorkStreakScope,
 )
 
 
@@ -116,10 +116,14 @@ class Position(Base):
     )
 
 
+_POSITION_RANK_TYPE = Enum(PositionRank, name="positionrank", values_callable=lambda obj: [e.value for e in obj])
+
+
 class EmployeePosition(Base):
     """
-    The roles an employee can fill. At most one of them is the primary role,
-    which auto-assign prefers (see LocationWeights.secondary_position).
+    The roles an employee can fill, each with a rank (PositionRank): at most one primary, which
+    auto-assign prefers, then secondary (the default), then other. A shift in a secondary or other
+    role costs LocationWeights.secondary_position / other_position.
     """
     __tablename__ = "employee_positions"
 
@@ -131,13 +135,19 @@ class EmployeePosition(Base):
         Integer, ForeignKey("positions.id", ondelete="CASCADE", name="fk_employee_positions_position_id"),
         primary_key=True, index=True,
     )
-    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    rank: Mapped[PositionRank] = mapped_column(
+        _POSITION_RANK_TYPE, default=PositionRank.SECONDARY, server_default=PositionRank.SECONDARY.value,
+        nullable=False,
+    )
 
     position: Mapped["Position"] = relationship("Position")
 
     __table_args__ = (
         # At most one primary role per employee
-        Index("uix_employee_primary_position", "employee_id", unique=True, postgresql_where=text("is_primary")),
+        Index(
+            "uix_employee_primary_position", "employee_id", unique=True,
+            postgresql_where=text("rank = 'primary'"),
+        ),
     )
 
 
@@ -290,6 +300,11 @@ class LocationWeights(Base):
         default=DEFAULT_LOCATION_WEIGHTS["weekend_fairness"],
         server_default=str(DEFAULT_LOCATION_WEIGHTS["weekend_fairness"]),
     )
+    other_position: Mapped[int] = mapped_column(
+        Integer,
+        default=DEFAULT_LOCATION_WEIGHTS["other_position"],
+        server_default=str(DEFAULT_LOCATION_WEIGHTS["other_position"]),
+    )
 
     location: Mapped["Location"] = relationship("Location", back_populates="weights")
 
@@ -369,7 +384,12 @@ class Employee(Base):
 
     @property
     def primary_position_id(self) -> Optional[int]:
-        return next((link.position_id for link in self.position_links if link.is_primary), None)
+        return next((link.position_id for link in self.position_links if link.rank == PositionRank.PRIMARY), None)
+
+    @property
+    def other_position_ids(self) -> List[int]:
+        """The roles ranked other (archived ones included, like position_ids)."""
+        return sorted(link.position_id for link in self.position_links if link.rank == PositionRank.OTHER)
 
 
 # One PG enum type shared by the preference columns, storing the lowercase values

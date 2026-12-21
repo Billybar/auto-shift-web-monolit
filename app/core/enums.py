@@ -54,6 +54,14 @@ class WeekendPreference(str, enum.Enum):
     NORMAL = "normal"
     VERY_INTERESTED = "very_interested"
 
+# How much an employee wants to fill one of their roles (EmployeePosition.rank). Auto-assign prefers
+# the primary role (at most one per employee), then secondary (the default), then other; a shift in a
+# secondary or other role costs the location's secondary_position / other_position weight
+class PositionRank(str, enum.Enum):
+    PRIMARY = "primary"
+    SECONDARY = "secondary"
+    OTHER = "other"
+
 # Which days a location's "at most MAX_WORK_STREAK days in a row" rule counts (LocationRules):
 # ROLLING (the default) carries over the trailing streak from the end of the previous week; WEEK
 # counts only the days of the scheduled week (Sun-Sat), ignoring last week

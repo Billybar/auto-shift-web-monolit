@@ -105,6 +105,54 @@ def test_secondary_role_penalty_and_no_primary(shifts):
     assert result.penalty == 7
 
 
+def test_other_role_costs_its_own_weight(shifts):
+    """A forced shift in a role ranked other costs other_position, not secondary_position."""
+    weights = LocationWeights(**{**QUIET, "secondary_position": 4, "other_position": 9})
+    demand = {(1, 0, GUARD): 1}
+    positions = {1: {SUPERVISOR, GUARD}}
+
+    result = solve(
+        employees(1), shifts, demand, weights=weights, positions=positions,
+        primary={1: SUPERVISOR}, other={1: {GUARD}}, num_days=1,
+    )
+
+    assert [a.position_id for a in result.assignments] == [GUARD]
+    assert result.penalty == 9
+
+
+def test_secondary_role_is_preferred_over_other(shifts):
+    """
+    The supervisor slot goes to the employee who holds only that role, so employee 1 (primary
+    supervisor) moves down a rank: to controller (secondary, 4) rather than guard (other, 9).
+    Employee 3 has no primary, so either role is free for them.
+    """
+    weights = LocationWeights(**{**QUIET, "secondary_position": 4, "other_position": 9})
+    demand = {(1, 0, SUPERVISOR): 1, (1, 0, CONTROLLER): 1, (1, 0, GUARD): 1}
+    positions = {1: {SUPERVISOR, CONTROLLER, GUARD}, 2: {SUPERVISOR}, 3: {CONTROLLER, GUARD}}
+
+    result = solve(
+        employees(1, 2, 3), shifts, demand, weights=weights, positions=positions,
+        primary={1: SUPERVISOR, 2: SUPERVISOR, 3: None}, other={1: {GUARD}}, num_days=1,
+    )
+
+    assert result.unfilled == []
+    assert {a.employee_id: a.position_id for a in result.assignments} == {1: CONTROLLER, 2: SUPERVISOR, 3: GUARD}
+    assert result.penalty == 4
+
+
+def test_other_role_without_primary_is_free(shifts):
+    """An employee without an active primary prefers no role, so even a role ranked other costs nothing."""
+    weights = LocationWeights(**{**QUIET, "secondary_position": 4, "other_position": 9})
+
+    result = solve(
+        employees(1), shifts, {(1, 0, GUARD): 1}, weights=weights, positions={1: {GUARD}},
+        primary={1: None}, other={1: {GUARD}}, num_days=1,
+    )
+
+    assert len(result.assignments) == 1
+    assert result.penalty == 0
+
+
 def test_must_work_is_honored(shifts):
     demand = {(1, 0): 1}
     constraints = [constraint(2, 0, [1], ConstraintType.MUST_WORK)]

@@ -26,9 +26,10 @@ const DANA = {
     is_active: true,
     notes: null,
     yalam_id: '111',
-    // Role 30 was archived since
-    position_ids: [10, 30],
+    // Role 30 was archived since; 20 and 30 are ranked other
+    position_ids: [10, 20, 30],
     primary_position_id: 30,
+    other_position_ids: [20, 30],
     user: { first_name: 'דנה', last_name: 'כהן', email: 'dana@example.com' },
 } as unknown as Employee;
 
@@ -53,12 +54,14 @@ describe('useEmployeeForm', () => {
         const { result } = renderForm(DANA);
         expect(result.current.values).toMatchObject({
             firstName: 'דנה', email: 'dana@example.com', password: '', yalamId: '111',
-            positionIds: [10], primaryPositionId: null,
+            positionIds: [10, 20], primaryPositionId: null, otherPositionIds: [20],
         });
     });
 
     it("gives a new employee the location's only role", () => {
-        expect(renderForm(null, [GUARD]).result.current.values).toMatchObject({ positionIds: [10], primaryPositionId: 10 });
+        expect(renderForm(null, [GUARD]).result.current.values).toMatchObject({
+            positionIds: [10], primaryPositionId: 10, otherPositionIds: [],
+        });
         expect(renderForm(null).result.current.values).toMatchObject({ positionIds: [], primaryPositionId: null });
     });
 
@@ -114,7 +117,9 @@ describe('useEmployeeForm', () => {
 
         await act(async () => { await result.current.submit(); });
 
-        expect(updateEmployee).toHaveBeenCalledWith(7, expect.objectContaining({ email: 'dana@example.com', position_ids: [10] }));
+        expect(updateEmployee).toHaveBeenCalledWith(7, expect.objectContaining({
+            email: 'dana@example.com', position_ids: [10, 20], primary_position_id: null, other_position_ids: [20],
+        }));
         expect(updateEmployee).toHaveBeenCalledWith(7, expect.not.objectContaining({ password: expect.anything() }));
         expect(updateEmployeeSettings).toHaveBeenCalledWith(7, expect.objectContaining({ max_shifts_per_week: 6 }));
     });

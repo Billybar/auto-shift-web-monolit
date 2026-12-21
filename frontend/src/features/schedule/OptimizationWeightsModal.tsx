@@ -45,7 +45,8 @@ const WEIGHT_SECTIONS: WeightField[][] = [
     ],
     [
         { key: 'prefer_to', label: 'העדפת עובד', hint: 'משמרת שהעובד סימן "מעדיף"' },
-        { key: 'secondary_position', label: 'העדפת תפקיד ראשי', hint: 'שיבוץ עובד בתפקיד שאינו התפקיד הראשי שלו' },
+        { key: 'secondary_position', label: 'תפקיד משני', hint: 'שיבוץ עובד בתפקיד שסומן אצלו כמשני' },
+        { key: 'other_position', label: 'תפקיד אחר', hint: 'שיבוץ עובד בתפקיד שסומן אצלו כאחר, מעבר למשני' },
         { key: 'weekend_fairness', label: 'חלוקה שווה של משמרות סופ״ש', hint: 'שישי ערב/לילה ושבת בוקר/ערב, על פני 4 שבועות' },
     ],
 ];

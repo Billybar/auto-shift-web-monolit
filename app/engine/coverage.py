@@ -16,6 +16,18 @@ class EngineShortage:
     missing: int
 
 
+def role_cost(p: int, primary: Optional[int], other: Set[int], secondary_weight: int, other_weight: int) -> int:
+    """
+    What one shift in role p costs an employee whose active primary role is `primary` and whose active
+    roles ranked other are `other`: nothing in the primary role, `other_weight` in a role ranked other,
+    `secondary_weight` in any other role. An employee without an active primary prefers no role, so
+    every role is free for them.
+    """
+    if primary is None or p == primary:
+        return 0
+    return other_weight if p in other else secondary_weight
+
+
 class CoverageModel:
     """
     The role layer on top of the shift variables y[(e, d, s)].
@@ -103,18 +115,22 @@ class CoverageModel:
     def total_shortage(self) -> cp_model.LinearExpr:
         return sum(self.shortages.values())
 
-    def secondary_terms(self, primary_position: Dict[int, Optional[int]], weight: int) -> list:
+    def role_rank_terms(
+        self,
+        primary_position: Dict[int, Optional[int]],
+        other_positions: Dict[int, Set[int]],
+        secondary_weight: int,
+        other_weight: int,
+    ) -> list:
         """
-        Penalty terms for shifts worked outside the employee's primary role.
-        Employees without a primary role are never penalized.
+        Penalty terms for shifts worked outside the employee's primary role: `secondary_weight` per
+        shift in a role ranked secondary, `other_weight` per shift in a role ranked other (see role_cost).
         """
-        if weight <= 0:
-            return []
         terms = []
         for (e, d, s, p), x in self.role_vars.items():
-            primary = primary_position.get(e)
-            if primary is not None and p != primary:
-                terms.append(x * weight)
+            cost = role_cost(p, primary_position.get(e), other_positions.get(e, set()), secondary_weight, other_weight)
+            if cost > 0:
+                terms.append(x * cost)
         return terms
 
     def extract(self, solver: cp_model.CpSolver) -> Tuple[List[EngineAssignment], List[EngineShortage]]:

@@ -13,7 +13,7 @@ from app.services import position_service
 
 # EmployeeUpdate fields stored on the login user; the role fields are applied separately
 _USER_FIELDS = {"first_name", "last_name", "email"}
-_ROLE_FIELDS = {"position_ids", "primary_position_id"}
+_ROLE_FIELDS = {"position_ids", "primary_position_id", "other_position_ids"}
 
 
 def create_employee(db: Session, employee_in: schemas.EmployeeCreate, location: models.Location) -> models.Employee:
@@ -50,7 +50,10 @@ def create_employee(db: Session, employee_in: schemas.EmployeeCreate, location: 
     db.add(models.EmployeeSettings(employee_id=employee.id, min_shifts_per_week=0, max_shifts_per_week=6))
 
     if employee_in.position_ids:
-        position_service.set_employee_positions(db, employee, employee_in.position_ids, employee_in.primary_position_id)
+        position_service.set_employee_positions(
+            db, employee, employee_in.position_ids, employee_in.primary_position_id,
+            employee_in.other_position_ids or (),
+        )
     else:
         position_service.assign_single_position_if_unambiguous(db, employee)
 
@@ -89,7 +92,10 @@ def update_employee(db: Session, employee: models.Employee, changes: schemas.Emp
         primary_id = position_service.resolve_primary(
             employee.primary_position_id, position_ids, changes.primary_position_id
         )
-        position_service.set_employee_positions(db, employee, position_ids, primary_id)
+        other_ids = position_service.resolve_other(
+            employee.other_position_ids, position_ids, primary_id, changes.other_position_ids
+        )
+        position_service.set_employee_positions(db, employee, position_ids, primary_id, other_ids)
     elif location_changed:
         position_service.assign_single_position_if_unambiguous(db, employee)
 

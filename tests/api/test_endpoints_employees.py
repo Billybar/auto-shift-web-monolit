@@ -372,6 +372,103 @@ def test_moving_to_another_location_clears_roles(client, db_session):
     assert response.json()["position_ids"] == [default_position(other).id]
 
 
+def test_create_with_roles_ranked_other(client, db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    guard = make_position(db_session, location, "מאבטח")
+    supervisor = make_position(db_session, location, "אחמ\"ש", sort_order=2)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    ranked = client.post("/api/employees/", json=_create_payload(
+        location.id, "f@test.com", position_ids=[supervisor.id, guard.id, general.id],
+        primary_position_id=supervisor.id, other_position_ids=[general.id],
+    ))
+    # No primary sent: the first role that isn't ranked other
+    first_not_other = client.post("/api/employees/", json=_create_payload(
+        location.id, "g@test.com", position_ids=[general.id, guard.id], other_position_ids=[general.id],
+    ))
+    app.dependency_overrides.clear()
+
+    assert ranked.status_code == 201
+    assert ranked.json()["primary_position_id"] == supervisor.id
+    assert ranked.json()["other_position_ids"] == [general.id]
+    assert first_not_other.json()["primary_position_id"] == guard.id
+    assert first_not_other.json()["other_position_ids"] == [general.id]
+
+
+def test_roles_ranked_other_must_be_non_primary_roles_of_the_set(client, db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    guard = make_position(db_session, location, "מאבטח")
+    supervisor = make_position(db_session, location, "אחמ\"ש", sort_order=2)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    primary_as_other = client.post("/api/employees/", json=_create_payload(
+        location.id, "h@test.com", position_ids=[general.id, guard.id],
+        primary_position_id=guard.id, other_position_ids=[guard.id],
+    ))
+    outside_the_set = client.post("/api/employees/", json=_create_payload(
+        location.id, "i@test.com", position_ids=[general.id, guard.id], other_position_ids=[supervisor.id],
+    ))
+    app.dependency_overrides.clear()
+
+    assert primary_as_other.status_code == 400
+    assert primary_as_other.json()["code"] == "position_invalid"
+    assert primary_as_other.json()["params"] == {"position_ids": [guard.id]}
+    assert outside_the_set.status_code == 400
+    assert outside_the_set.json()["params"] == {"position_ids": [supervisor.id]}
+
+
+def test_update_keeps_ranks_unless_sent(client, db_session):
+    location = make_location(db_session)
+    general = default_position(location)
+    guard = make_position(db_session, location, "מאבטח")
+    supervisor = make_position(db_session, location, "אחמ\"ש", sort_order=2)
+    archived = make_position(db_session, location, "ישן", is_active=False)
+    employee = make_employee(
+        db_session, location, [supervisor, guard, general, archived], primary=supervisor, other=[general, archived]
+    )
+    db_session.commit()
+    login_as(app, admin_user())
+    url = f"/api/employees/{employee.id}"
+
+    notes_only = client.put(url, json={"notes": "hello"})
+    roles_only = client.put(url, json={"position_ids": [supervisor.id, guard.id, general.id]})
+    promoted = client.put(url, json={"primary_position_id": general.id})
+    demoted = client.put(url, json={"other_position_ids": [supervisor.id]})
+    cleared = client.put(url, json={"other_position_ids": []})
+    app.dependency_overrides.clear()
+
+    assert notes_only.json()["other_position_ids"] == sorted([general.id, archived.id])
+    assert roles_only.json()["other_position_ids"] == sorted([general.id, archived.id]), "The archived role keeps its rank"
+    # Making a role ranked other primary takes it out of the list
+    assert promoted.json()["primary_position_id"] == general.id
+    assert promoted.json()["other_position_ids"] == [archived.id]
+    assert demoted.json()["primary_position_id"] == general.id
+    assert demoted.json()["other_position_ids"] == sorted([supervisor.id, archived.id])
+    assert cleared.json()["other_position_ids"] == [archived.id]
+
+
+def test_update_picks_a_new_primary_not_ranked_other(client, db_session):
+    """The primary leaves the set and none is sent: the first role not ranked other takes over."""
+    location = make_location(db_session)
+    general = default_position(location)
+    guard = make_position(db_session, location, "מאבטח")
+    supervisor = make_position(db_session, location, "אחמ\"ש", sort_order=2)
+    employee = make_employee(db_session, location, [supervisor, guard, general], primary=supervisor, other=[general])
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = client.put(f"/api/employees/{employee.id}", json={"position_ids": [general.id, guard.id]})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["primary_position_id"] == guard.id
+    assert response.json()["other_position_ids"] == [general.id]
+
+
 # ==========================================
 # Data scope of non-admins
 # ==========================================

@@ -105,6 +105,7 @@ npm run e2e                                 # in frontend/: Playwright end-to-en
 - `User` has one role: admin, manager, scheduler, or employee. It can be linked to an `Employee`, and to `Client`s and `Location`s through the `user_clients` and `user_locations` M2M tables. These links define the user's data scope.
 - Role hierarchy: admin ⊃ manager ⊃ scheduler ⊃ employee.
 - `ShiftDemand.day_of_week` uses 0 = Sunday … 6 = Saturday (Israeli week).
+- An employee holds roles (`Position`) through `EmployeePosition`, each with a `rank` (`PositionRank`): at most one `primary`, `secondary` (the default for a role added to an employee), and `other` (the least wanted). Auto-assign prefers the primary: a shift in a secondary role costs `LocationWeights.secondary_position`, one in a role ranked other `other_position`, and an employee without an active primary pays neither. Smart Sync breaks ties between open roles by rank too.
 - A location can have any number of shifts. The engine reads each shift by its hours only, never by its name or its place in the list (`app/core/shift_timing.py`):
   - The work day runs 04:00 → 04:00, so a shift that starts before 04:00 is the night after its day.
   - The category comes from the start time: morning from 04:00, evening from 12:00, night from 21:00.

@@ -6,6 +6,7 @@ import IconButton from '@/components/ui/IconButton';
 import type { Employee, Position } from '@/types';
 import { toCssColor } from '@/lib/color';
 import PositionBadge from '@/features/positions/PositionBadge';
+import { positionRank } from '@/features/positions/positionRank';
 import type { SortDir, SortKey } from './hooks/useEmployeeSort';
 
 interface EmployeesTableProps {
@@ -88,7 +89,7 @@ export default function EmployeesTable({
                                             <PositionBadge
                                                 key={position.id}
                                                 position={position}
-                                                isPrimary={position.id === emp.primary_position_id}
+                                                rank={positionRank(emp, position.id)}
                                             />
                                         ))}
                                     {!emp.position_ids.some(id => positionsById[id]?.is_active) && (

@@ -1,29 +1,64 @@
 // src/features/positions/PositionPicker.tsx
-import { Check, Star } from 'lucide-react';
-import type { Position } from '@/types';
+import { Check } from 'lucide-react';
+import type { Position, PositionRank } from '@/types';
 import { toCssColor } from '@/lib/color';
+import RankMedal from './RankMedal';
+import { RANKS, RANK_HINT, RANK_LABEL } from './positionRank';
 
 interface PositionPickerProps {
     // Active roles of the location, in display order
     positions: Position[];
     selectedIds: number[];
     primaryId: number | null;
-    onChange: (selectedIds: number[], primaryId: number | null) => void;
+    // The selected roles ranked other (never the primary); every other selected role is secondary
+    otherIds: number[];
+    onChange: (selectedIds: number[], primaryId: number | null, otherIds: number[]) => void;
     disabled?: boolean;
 }
 
 /**
- * Toggle chips for the roles an employee can fill, with a star to pick the primary one.
- * The first role selected becomes primary; removing the primary passes it to the next selected role.
+ * Toggle chips for the roles an employee can fill. Each selected role shows three medals, its rank
+ * to pick: I gold (primary, exactly one), II silver (secondary, the default) and III copper (other).
+ * The first role selected becomes primary. When the primary is removed or moved down a rank, the
+ * next selected role not ranked other takes over (or, when all are, the next one).
  */
-export default function PositionPicker({ positions, selectedIds, primaryId, onChange, disabled = false }: PositionPickerProps) {
+export default function PositionPicker({
+    positions, selectedIds, primaryId, otherIds, onChange, disabled = false,
+}: PositionPickerProps) {
+    /** The selected roles after `leaving` stops being primary: the new primary and the roles ranked other. */
+    const passPrimary = (leaving: number, remaining: number[], other: number[]) => {
+        const candidates = remaining.filter(id => id !== leaving);
+        const next = candidates.find(id => !other.includes(id)) ?? candidates[0] ?? null;
+        return { primary: next, other: other.filter(id => id !== next) };
+    };
+
     const toggle = (positionId: number) => {
         if (selectedIds.includes(positionId)) {
             const remaining = selectedIds.filter(id => id !== positionId);
-            const nextPrimary = primaryId === positionId ? (remaining[0] ?? null) : primaryId;
-            onChange(remaining, nextPrimary);
+            const other = otherIds.filter(id => id !== positionId);
+            if (primaryId === positionId) {
+                const next = passPrimary(positionId, remaining, other);
+                onChange(remaining, next.primary, next.other);
+            } else {
+                onChange(remaining, primaryId, other);
+            }
         } else {
-            onChange([...selectedIds, positionId], primaryId ?? positionId);
+            onChange([...selectedIds, positionId], primaryId ?? positionId, otherIds);
+        }
+    };
+
+    const setRank = (positionId: number, rank: PositionRank) => {
+        const other = otherIds.filter(id => id !== positionId);
+        if (rank === 'primary') {
+            onChange(selectedIds, positionId, other);
+            return;
+        }
+        const nextOther = rank === 'other' ? [...other, positionId] : other;
+        if (primaryId === positionId) {
+            const next = passPrimary(positionId, selectedIds, nextOther);
+            onChange(selectedIds, next.primary, next.other);
+        } else {
+            onChange(selectedIds, primaryId, nextOther);
         }
     };
 
@@ -35,7 +70,11 @@ export default function PositionPicker({ positions, selectedIds, primaryId, onCh
         <div className="flex flex-wrap gap-2">
             {positions.map(position => {
                 const isSelected = selectedIds.includes(position.id);
-                const isPrimary = isSelected && primaryId === position.id;
+                const current: PositionRank = primaryId === position.id
+                    ? 'primary'
+                    : otherIds.includes(position.id) ? 'other' : 'secondary';
+                // A single role is always the primary
+                const isOnlyRole = isSelected && selectedIds.length === 1;
                 const color = toCssColor(position.color);
                 return (
                     <div
@@ -54,16 +93,26 @@ export default function PositionPicker({ positions, selectedIds, primaryId, onCh
                             {position.name}
                         </button>
                         {isSelected && (
-                            <button
-                                type="button"
-                                disabled={disabled || isPrimary}
-                                onClick={() => onChange(selectedIds, position.id)}
-                                aria-label={isPrimary ? `${position.name} הוא התפקיד הראשי` : `הגדר את ${position.name} כתפקיד ראשי`}
-                                title={isPrimary ? 'תפקיד ראשי' : 'הגדר כתפקיד ראשי'}
-                                className="pe-2 py-1 disabled:cursor-default"
-                            >
-                                <Star size={14} className={isPrimary ? 'fill-amber-400 text-amber-500' : 'text-slate-400 hover:text-amber-500'} />
-                            </button>
+                            <div role="radiogroup" aria-label={`דרגת ${position.name}`} className="flex items-center gap-0.5 pe-1.5">
+                                {RANKS.map(rank => {
+                                    const isCurrent = current === rank;
+                                    return (
+                                        <button
+                                            key={rank}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={isCurrent}
+                                            aria-label={RANK_LABEL[rank]}
+                                            title={isOnlyRole && rank !== 'primary' ? 'תפקיד יחיד הוא תמיד הראשי' : RANK_HINT[rank]}
+                                            disabled={disabled || (isOnlyRole && rank !== 'primary')}
+                                            onClick={() => { if (!isCurrent) setRank(position.id, rank); }}
+                                            className="rounded-full transition hover:scale-110 disabled:cursor-default disabled:hover:scale-100"
+                                        >
+                                            <RankMedal rank={rank} muted={!isCurrent} />
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         )}
                     </div>
                 );

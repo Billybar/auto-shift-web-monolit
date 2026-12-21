@@ -80,9 +80,11 @@ export interface Employee {
     mishmarot_id?: string | null;
     shiftorg_id?: string | null;
 
-    // Roles (תפקידים) the employee can fill, archived ones included
+    // Roles (תפקידים) the employee can fill, archived ones included. Each has a rank: the primary,
+    // the ones ranked other (the least wanted), and every other one is secondary
     position_ids: number[];
     primary_position_id: number | null;
+    other_position_ids: number[];
 }
 
 /**
@@ -107,8 +109,10 @@ export interface EmployeeCreate {
 
     // Omitted or empty in a location with one role: the employee gets that role
     position_ids?: number[];
-    // One of position_ids; omitted means the first of them
+    // One of position_ids; omitted means the first of them not ranked other
     primary_position_id?: number | null;
+    // Ranked other: some of position_ids, never the primary. The rest are secondary
+    other_position_ids?: number[];
 }
 
 export interface EmployeeUpdate {
@@ -125,7 +129,12 @@ export interface EmployeeUpdate {
     // Replaces the active roles (archived ones are kept)
     position_ids?: number[];
     primary_position_id?: number | null;
+    // Omitted: the current ones still in the set
+    other_position_ids?: number[];
 }
+
+// How much an employee wants to fill one of their roles (PositionRank in app/core/enums.py)
+export type PositionRank = 'primary' | 'secondary' | 'other';
 
 // How much an employee minds a soft penalty; scales the location's weight for them (SoftPreference in app/core/enums.py)
 export type SoftPreference = 'dont_care' | 'normal' | 'prefer_not' | 'avoid';
@@ -193,6 +202,7 @@ export interface Weights {
     secondary_position: number;
     prefer_to: number;
     weekend_fairness: number;
+    other_position: number;
 }
 
 export interface WeightsUpdate {
@@ -210,6 +220,7 @@ export interface WeightsUpdate {
     secondary_position?: number;
     prefer_to?: number;
     weekend_fairness?: number;
+    other_position?: number;
 }
 
 // --------------------------------
@@ -525,6 +536,7 @@ export interface LocationWeights {
     secondary_position: number;
     prefer_to: number;
     weekend_fairness: number;
+    other_position: number;
 }
 // The external systems a constraints export comes from (backend ConstraintSource)
 export type ImportSource = 'yalam' | 'mishmarot';

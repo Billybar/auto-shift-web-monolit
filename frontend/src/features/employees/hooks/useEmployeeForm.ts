@@ -22,9 +22,11 @@ export interface EmployeeFormValues {
     yalamId: string;
     mishmarotId: string;
     shiftorgId: string;
-    // Active roles only; archived links stay on the server
+    // Active roles only; archived links stay on the server, with their rank
     positionIds: number[];
     primaryPositionId: number | null;
+    // The active roles ranked other (the least wanted); the rest but the primary are secondary
+    otherPositionIds: number[];
 }
 
 const DEFAULT_COLOR = '3B82F6';
@@ -40,6 +42,7 @@ export const toFormValues = (employee: Employee | null, activePositions: Positio
             yalamId: '', mishmarotId: '', shiftorgId: '',
             positionIds: onlyPosition !== null ? [onlyPosition] : [],
             primaryPositionId: onlyPosition,
+            otherPositionIds: [],
         };
     }
     const activeIds = new Set(activePositions.map(p => p.id));
@@ -58,6 +61,7 @@ export const toFormValues = (employee: Employee | null, activePositions: Positio
         primaryPositionId: employee.primary_position_id !== null && activeIds.has(employee.primary_position_id)
             ? employee.primary_position_id
             : null,
+        otherPositionIds: employee.other_position_ids.filter(id => activeIds.has(id)),
     };
 };
 
@@ -121,6 +125,7 @@ export function useEmployeeForm(employee: Employee | null, isOpen: boolean, acti
             shiftorg_id: optionalId(values.shiftorgId),
             position_ids: values.positionIds,
             primary_position_id: values.primaryPositionId,
+            other_position_ids: values.otherPositionIds,
         };
 
         try {

@@ -236,6 +236,24 @@ def test_inference_falls_back_to_primary(client, db_session, role_site):
     assert db_session.query(Assignment).filter_by(employee_id=both.id).one().position_id == guard.id
 
 
+def test_inferred_role_tie_goes_by_rank(client, db_session, role_site):
+    """
+    Both slots are open (an equal gap): the employee's secondary role (guard) wins over the role
+    they ranked other (supervisor), though the supervisor comes first by sort order.
+    """
+    location, supervisor, guard, morning, only_guard, both = role_site
+    controller = make_position(db_session, location, "בקר", sort_order=3)
+    ranked = make_employee(db_session, location, [supervisor, guard, controller], primary=controller, other=[supervisor])
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = _sync(client, location.id, [{"employee_id": ranked.id, "shift_id": morning.id, "date": str(SUNDAY)}])
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert db_session.query(Assignment).filter_by(employee_id=ranked.id).one().position_id == guard.id
+
+
 def test_employee_without_roles_cannot_get_an_inferred_role(client, db_session, role_site):
     location, supervisor, guard, morning, only_guard, both = role_site
     no_roles = make_employee(db_session, location)

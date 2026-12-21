@@ -18,6 +18,7 @@ const employee = {
     is_active: true,
     position_ids: [],
     primary_position_id: null,
+    other_position_ids: [],
     user: { first_name: 'דנה', last_name: 'כהן' },
 } as unknown as Employee;
 

@@ -153,6 +153,7 @@ class LocationWeightsBase(BaseModel):
     secondary_position: int = Field(default=DEFAULT_LOCATION_WEIGHTS["secondary_position"], ge=0)
     prefer_to: int = Field(default=DEFAULT_LOCATION_WEIGHTS["prefer_to"], ge=0)
     weekend_fairness: int = Field(default=DEFAULT_LOCATION_WEIGHTS["weekend_fairness"], ge=0)
+    other_position: int = Field(default=DEFAULT_LOCATION_WEIGHTS["other_position"], ge=0)
 
 class LocationWeightsUpdate(LocationWeightsBase):
     """
@@ -268,8 +269,11 @@ class EmployeeCreate(EmployeeBase):
     # Roles the employee can fill (active roles of their location). Omitted or empty in a
     # location with exactly one active role: the employee gets that role.
     position_ids: Optional[List[int]] = None
-    # Must be one of position_ids; omitted means the first of them
+    # Must be one of position_ids; omitted means the first of them not ranked other
     primary_position_id: Optional[int] = None
+    # The roles ranked other (the least wanted): a subset of position_ids without the primary.
+    # Every other role is ranked secondary
+    other_position_ids: Optional[List[int]] = None
 
 class EmployeeResponse(EmployeeBase):
     id: int
@@ -277,6 +281,8 @@ class EmployeeResponse(EmployeeBase):
     # All the employee's roles, archived ones included
     position_ids: List[int] = []
     primary_position_id: Optional[int] = None
+    # The roles ranked other, archived ones included; the rest of position_ids but the primary are secondary
+    other_position_ids: List[int] = []
 
     # Include related User data automatically
     user: Optional["UserResponse"] = None
@@ -307,8 +313,10 @@ class EmployeeUpdate(BaseModel):
 
     # Replaces the employee's active roles; archived ones are kept
     position_ids: Optional[List[int]] = None
-    # Omitted: the current primary if it is still in the set, otherwise the first id
+    # Omitted: the current primary if it is still in the set, otherwise the first id not ranked other
     primary_position_id: Optional[int] = None
+    # Omitted: the current "other" roles that are still in the set and aren't the primary
+    other_position_ids: Optional[List[int]] = None
 
 # =======================
 # Shifts Definition

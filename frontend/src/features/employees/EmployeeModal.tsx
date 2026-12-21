@@ -9,6 +9,7 @@ import { Input, Textarea } from '@/components/ui/Input';
 import Label from '@/components/ui/Label';
 import type { Employee, Position } from '@/types';
 import PositionPicker from '@/features/positions/PositionPicker';
+import PositionRankLegend from '@/features/positions/PositionRankLegend';
 import EmployeeSettingsFields from './EmployeeSettingsFields';
 import { useEmployeeForm } from './hooks/useEmployeeForm';
 
@@ -124,16 +125,17 @@ export default function EmployeeModal({ isOpen, onClose, employee, locationId, p
                             positions={positions}
                             selectedIds={values.positionIds}
                             primaryId={values.primaryPositionId}
-                            onChange={(ids, primary) => { setField('positionIds', ids); setField('primaryPositionId', primary); }}
+                            otherIds={values.otherPositionIds}
+                            onChange={(ids, primary, other) => {
+                                setField('positionIds', ids);
+                                setField('primaryPositionId', primary);
+                                setField('otherPositionIds', other);
+                            }}
                             disabled={isSubmitting}
                         />
-                        {positions.length > 0 && (
-                            <p className="text-xs text-slate-500">
-                                {values.positionIds.length === 0
-                                    ? 'ללא תפקיד העובד לא ישובץ אוטומטית'
-                                    : 'הכוכב מסמן את התפקיד הראשי, שהשיבוץ האוטומטי מעדיף'}
-                            </p>
-                        )}
+                        {positions.length > 0 && (values.positionIds.length === 0
+                            ? <p className="text-xs text-slate-500">ללא תפקיד העובד לא ישובץ אוטומטית</p>
+                            : <PositionRankLegend />)}
                     </div>
 
                     {/* External Integrations */}
