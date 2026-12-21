@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { DropdownMenu } from 'radix-ui';
 import { ArrowDownUp, Check, Search, Tags } from 'lucide-react';
 import IconButton from '@/components/ui/IconButton';
-import { Input, Select } from '@/components/ui/Input';
+import { Input } from '@/components/ui/Input';
 import { useStoredChoice } from '@/hooks/useStoredChoice';
 import { useStoredFlag } from '@/hooks/useStoredFlag';
 import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
+import { MENU_CLASS, MENU_ITEM_CLASS } from './components/menuClasses';
+import RoleFilterMenu, { type RoleKey } from './components/RoleFilterMenu';
 import type { ScheduleFreeze } from './hooks/useScheduleFreeze';
 import EmployeeSidebarRow from './EmployeeSidebarRow';
 
@@ -17,13 +19,6 @@ const SORT_KEY = 'schedule.sidebar.sort';
 const SORT_ORDERS = ['name', 'shifts'] as const;
 type SortOrder = typeof SORT_ORDERS[number];
 const SORT_LABELS: Record<SortOrder, string> = { name: 'לפי א-ב', shifts: 'לפי מספר משמרות' };
-
-// Same look as the board's shift menu (ShiftEditMenu)
-const MENU_CLASS = 'z-50 min-w-36 bg-white border border-slate-200 rounded-lg shadow-lg py-1';
-const MENU_ITEM_CLASS = 'w-full flex items-center gap-2 px-3 py-1.5 text-sm text-slate-700 outline-none cursor-pointer data-[highlighted]:bg-slate-100 transition-colors whitespace-nowrap';
-
-// Role filter: every employee, one role's holders, or employees with no active role
-type RoleFilter = 'all' | 'none' | number;
 
 // The same full name the sidebar row shows
 const fullName = (emp: Employee) =>
@@ -72,7 +67,8 @@ export default function EmployeeSidebar({
     pendingConstraintIds,
     freeze
 }: EmployeeSidebarProps) {
-    const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
+    // Ticked roles (any of them matches); nothing ticked shows everyone
+    const [roleFilter, setRoleFilter] = useState<ReadonlySet<RoleKey>>(() => new Set());
     const activePositions = positions.filter(p => p.is_active);
     const activeIds = new Set(activePositions.map(p => p.id));
     // Badges, their toggle and the role filter only matter when there is more than one role
@@ -80,12 +76,16 @@ export default function EmployeeSidebar({
     const [showBadges, setShowBadges] = useStoredFlag(SHOW_BADGES_KEY, true);
     const [sortOrder, setSortOrder] = useStoredChoice<SortOrder>(SORT_KEY, 'name', SORT_ORDERS);
 
+    // A role archived after it was ticked no longer filters (it would hide everyone)
+    const roleKeys = hasRoles ? [...roleFilter].filter(key => key === 'none' || activeIds.has(key)) : [];
+    const matchesRoles = (heldActive: number[]) =>
+        roleKeys.length === 0 ||
+        roleKeys.some(key => (key === 'none' ? heldActive.length === 0 : heldActive.includes(key)));
+
     // Filter logic moved here! Keeps the main page cleaner.
     const filteredSidebarEmployees = sortEmployees(Object.values(employeesMap).filter(emp => {
         if (!emp.is_active) return false;
-        const heldActive = emp.position_ids.filter(id => activeIds.has(id));
-        if (roleFilter === 'none' && heldActive.length > 0) return false;
-        if (typeof roleFilter === 'number' && !heldActive.includes(roleFilter)) return false;
+        if (!matchesRoles(emp.position_ids.filter(id => activeIds.has(id)))) return false;
         if (searchQuery.trim() === '') return true;
         const empName = emp.user ? `${emp.user.first_name} ${emp.user.last_name}` : '';
         return empName.toLowerCase().includes(searchQuery.toLowerCase());
@@ -154,19 +154,7 @@ export default function EmployeeSidebar({
                     />
                 </div>
                 {hasRoles && (
-                    <Select
-                        value={String(roleFilter)}
-                        onChange={(e) => {
-                            const value = e.target.value;
-                            setRoleFilter(value === 'all' || value === 'none' ? value : Number(value));
-                        }}
-                        aria-label="סינון לפי תפקיד"
-                        className="px-2 py-1.5 focus:ring-1"
-                    >
-                        <option value="all">כל התפקידים</option>
-                        {activePositions.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                        <option value="none">ללא תפקיד</option>
-                    </Select>
+                    <RoleFilterMenu positions={activePositions} selected={roleFilter} onChange={setRoleFilter} />
                 )}
             </div>
 

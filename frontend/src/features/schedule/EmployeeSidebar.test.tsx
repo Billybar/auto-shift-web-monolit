@@ -58,7 +58,7 @@ const renderSidebar = (props: Partial<Props> = {}) => {
 /** The number next to the heading: how many employees the list shows. */
 const shownCount = () => screen.getByRole('heading', { name: 'עובדים' }).nextElementSibling;
 
-const listedNames = () => ['עובד 1', 'עובד 2', 'עובד 3'].filter(name => screen.queryByText(name));
+const listedNames = () => ['עובד 1', 'עובד 2', 'עובד 3', 'עובד 4'].filter(name => screen.queryByText(name));
 
 const NO_ROLE_WARNING = 'לעובד אין תפקיד פעיל, ולכן השיבוץ האוטומטי לא ישבץ אותו';
 
@@ -100,33 +100,78 @@ describe('EmployeeSidebar', () => {
     });
 
     describe('the role filter', () => {
-        const roleFilter = () => screen.getByRole('combobox', { name: 'סינון לפי תפקיד' });
+        // Holds the second role
+        const SUPERVISOR_EMP = testEmployee(4, { position_ids: [SUPERVISOR.id] });
+        const renderFiltered = () => renderSidebar({ employeesMap: byId(GUARD_EMP, NO_ROLE_EMP, FORMER_EMP, SUPERVISOR_EMP) });
 
-        it('offers every active role, and the employees with none', () => {
-            renderSidebar();
+        const roleFilter = () => screen.getByRole('button', { name: /^סינון לפי תפקיד: / });
+        const tick = async (user: ReturnType<typeof renderSidebar>['user'], name: string) =>
+            user.click(screen.getByRole('menuitemcheckbox', { name }));
 
-            const options = within(roleFilter()).getAllByRole('option').map(o => o.textContent);
-            expect(options).toEqual(['כל התפקידים', 'מאבטח', 'אחמ"ש', 'ללא תפקיד']);
+        it('offers every active role, and the employees with none, with nothing ticked', async () => {
+            const { user } = renderFiltered();
+
+            expect(roleFilter()).toHaveAccessibleName('סינון לפי תפקיד: כל התפקידים');
+            await user.click(roleFilter());
+
+            const options = await screen.findAllByRole('menuitemcheckbox');
+            expect(options.map(o => o.textContent)).toEqual(['מאבטח', 'אחמ"ש', 'ללא תפקיד']);
+            options.forEach(o => expect(o).toHaveAttribute('aria-checked', 'false'));
+            expect(screen.getByRole('menuitem', { name: 'הצג הכל' })).toHaveAttribute('aria-disabled', 'true');
         });
 
         it("leaves one role's holders", async () => {
-            const { user } = renderSidebar();
+            const { user } = renderFiltered();
 
-            await user.selectOptions(roleFilter(), 'מאבטח');
+            await user.click(roleFilter());
+            await tick(user, 'מאבטח');
 
             expect(listedNames()).toEqual(['עובד 1']);
+            expect(roleFilter()).toHaveAccessibleName('סינון לפי תפקיד: מאבטח');
+        });
+
+        it('leaves the holders of any ticked role, keeping the menu open between ticks', async () => {
+            const { user } = renderFiltered();
+
+            await user.click(roleFilter());
+            await tick(user, 'מאבטח');
+            // Still open: the next role is right there
+            await tick(user, 'אחמ"ש');
+
+            expect(listedNames()).toEqual(['עובד 1', 'עובד 4']);
+            expect(roleFilter()).toHaveAccessibleName('סינון לפי תפקיד: מאבטח, אחמ"ש');
+            expect(screen.getByRole('menuitemcheckbox', { name: 'אחמ"ש' })).toHaveAttribute('aria-checked', 'true');
+
+            // Unticking one leaves the other
+            await tick(user, 'מאבטח');
+            expect(listedNames()).toEqual(['עובד 4']);
         });
 
         it('leaves the employees with no active role, and warns about them', async () => {
-            const { user } = renderSidebar();
+            const { user } = renderFiltered();
 
-            await user.selectOptions(roleFilter(), 'ללא תפקיד');
+            await user.click(roleFilter());
+            await tick(user, 'ללא תפקיד');
 
             expect(listedNames()).toEqual(['עובד 2']);
             expect(screen.getByTitle(NO_ROLE_WARNING)).toBeInTheDocument();
 
-            await user.selectOptions(roleFilter(), 'כל התפקידים');
-            expect(listedNames()).toEqual(['עובד 1', 'עובד 2']);
+            // Together with a role: both groups
+            await tick(user, 'אחמ"ש');
+            expect(listedNames()).toEqual(['עובד 2', 'עובד 4']);
+        });
+
+        it('shows everyone again from "הצג הכל", and closes', async () => {
+            const { user } = renderFiltered();
+            await user.click(roleFilter());
+            await tick(user, 'מאבטח');
+            await tick(user, 'ללא תפקיד');
+
+            await user.click(screen.getByRole('menuitem', { name: 'הצג הכל' }));
+
+            expect(listedNames()).toEqual(['עובד 1', 'עובד 2', 'עובד 4']);
+            expect(roleFilter()).toHaveAccessibleName('סינון לפי תפקיד: כל התפקידים');
+            expect(screen.queryByRole('menu')).not.toBeInTheDocument();
         });
 
         it("shows each employee's role badges", () => {
@@ -138,7 +183,7 @@ describe('EmployeeSidebar', () => {
         it('has no filter, no badges and no badge toggle with one active role', () => {
             renderSidebar({ positions: [GUARD, DRIVER] });
 
-            expect(screen.queryByRole('combobox', { name: 'סינון לפי תפקיד' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /^סינון לפי תפקיד/ })).not.toBeInTheDocument();
             expect(screen.queryByTitle('מאבטח (תפקיד ראשי)')).not.toBeInTheDocument();
             expect(screen.queryByRole('button', { name: 'הסתרת תפקידים' })).not.toBeInTheDocument();
         });
@@ -156,7 +201,7 @@ describe('EmployeeSidebar', () => {
             await user.click(hide);
             expect(screen.queryByTitle(BADGE)).not.toBeInTheDocument();
             // The filter stays: it filters, it doesn't show badges
-            expect(screen.getByRole('combobox', { name: 'סינון לפי תפקיד' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: /^סינון לפי תפקיד/ })).toBeInTheDocument();
 
             const show = screen.getByRole('button', { name: 'הצגת תפקידים' });
             expect(show).toHaveAttribute('aria-pressed', 'false');
@@ -250,7 +295,8 @@ describe('EmployeeSidebar', () => {
             const { user } = renderSorted();
 
             await chooseSort(user, 'לפי מספר משמרות');
-            await user.selectOptions(screen.getByRole('combobox', { name: 'סינון לפי תפקיד' }), 'מאבטח');
+            await user.click(screen.getByRole('button', { name: /^סינון לפי תפקיד/ }));
+            await user.click(screen.getByRole('menuitemcheckbox', { name: 'מאבטח' }));
 
             expect(order()).toEqual(['דנה 3', 'רונה 1']);
         });

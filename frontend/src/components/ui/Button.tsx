@@ -21,6 +21,8 @@ const buttonVariants = cva(
                 soft: 'bg-blue-50 text-blue-600 hover:bg-blue-100 hover:text-blue-800 focus-visible:ring-blue-400',
                 /** Text only, no padding: an inline action that reads as a link */
                 link: 'text-blue-600 hover:text-blue-800 focus-visible:ring-blue-500',
+                /** Looks like an Input: a button that opens a picker in a form or a filter row */
+                field: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 focus-visible:ring-blue-500',
             },
             size: {
                 sm: 'px-3 py-1.5 text-sm',

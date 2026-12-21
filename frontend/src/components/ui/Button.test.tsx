@@ -43,6 +43,11 @@ describe('Button', () => {
         expect(screen.getByRole('button')).toHaveClass('bg-red-600');
     });
 
+    it('looks like an input for field', () => {
+        render(<Button variant="field">כל התפקידים</Button>);
+        expect(screen.getByRole('button')).toHaveClass('bg-white', 'border-slate-300');
+    });
+
     it('drops the padding of its size for a link', () => {
         render(<Button variant="link" size="md">שכחתי סיסמא</Button>);
         const { className } = screen.getByRole('button');
