@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Search, Tags } from 'lucide-react';
+import { DropdownMenu } from 'radix-ui';
+import { ArrowDownUp, Check, Search, Tags } from 'lucide-react';
 import IconButton from '@/components/ui/IconButton';
 import { Input, Select } from '@/components/ui/Input';
+import { useStoredChoice } from '@/hooks/useStoredChoice';
 import { useStoredFlag } from '@/hooks/useStoredFlag';
 import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
 import type { ScheduleFreeze } from './hooks/useScheduleFreeze';
@@ -10,8 +12,32 @@ import EmployeeSidebarRow from './EmployeeSidebarRow';
 // The role badges under each employee can be hidden; the choice stays in this browser
 const SHOW_BADGES_KEY = 'schedule.sidebar.showPositions';
 
+// The list's order: by name or by shifts this week; the choice stays in this browser
+const SORT_KEY = 'schedule.sidebar.sort';
+const SORT_ORDERS = ['name', 'shifts'] as const;
+type SortOrder = typeof SORT_ORDERS[number];
+const SORT_LABELS: Record<SortOrder, string> = { name: 'לפי א-ב', shifts: 'לפי מספר משמרות' };
+
+// Same look as the board's shift menu (ShiftEditMenu)
+const MENU_CLASS = 'z-50 min-w-36 bg-white border border-slate-200 rounded-lg shadow-lg py-1';
+const MENU_ITEM_CLASS = 'w-full flex items-center gap-2 px-3 py-1.5 text-sm text-slate-700 outline-none cursor-pointer data-[highlighted]:bg-slate-100 transition-colors whitespace-nowrap';
+
 // Role filter: every employee, one role's holders, or employees with no active role
 type RoleFilter = 'all' | 'none' | number;
+
+// The same full name the sidebar row shows
+const fullName = (emp: Employee) =>
+    emp.user ? `${emp.user.first_name || ''} ${emp.user.last_name || ''}`.trim() : '';
+
+const byName = (a: Employee, b: Employee) => fullName(a).localeCompare(fullName(b), 'he');
+
+function sortEmployees(employees: Employee[], order: SortOrder, assignments: Assignment[]): Employee[] {
+    if (order === 'name') return [...employees].sort(byName);
+    const counts = new Map<number, number>();
+    for (const a of assignments) counts.set(a.employee_id, (counts.get(a.employee_id) ?? 0) + 1);
+    // Most shifts first; equal counts by name
+    return [...employees].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0) || byName(a, b));
+}
 
 interface EmployeeSidebarProps {
     employeesMap: Record<number, Employee>;
@@ -52,9 +78,10 @@ export default function EmployeeSidebar({
     // Badges, their toggle and the role filter only matter when there is more than one role
     const hasRoles = activePositions.length > 1;
     const [showBadges, setShowBadges] = useStoredFlag(SHOW_BADGES_KEY, true);
+    const [sortOrder, setSortOrder] = useStoredChoice<SortOrder>(SORT_KEY, 'name', SORT_ORDERS);
 
     // Filter logic moved here! Keeps the main page cleaner.
-    const filteredSidebarEmployees = Object.values(employeesMap).filter(emp => {
+    const filteredSidebarEmployees = sortEmployees(Object.values(employeesMap).filter(emp => {
         if (!emp.is_active) return false;
         const heldActive = emp.position_ids.filter(id => activeIds.has(id));
         if (roleFilter === 'none' && heldActive.length > 0) return false;
@@ -62,7 +89,7 @@ export default function EmployeeSidebar({
         if (searchQuery.trim() === '') return true;
         const empName = emp.user ? `${emp.user.first_name} ${emp.user.last_name}` : '';
         return empName.toLowerCase().includes(searchQuery.toLowerCase());
-    });
+    }), sortOrder, assignments);
 
     return (
         // Narrower below 2xl (1536px) so laptop widths leave the grid more room
@@ -72,6 +99,31 @@ export default function EmployeeSidebar({
                 <div className="flex items-center justify-between">
                     <h3 className="font-bold text-slate-700 text-sm">עובדים</h3>
                     <div className="flex items-center gap-1">
+                        <DropdownMenu.Root dir="rtl" modal={false}>
+                            <DropdownMenu.Trigger asChild>
+                                <IconButton
+                                    label={`מיון עובדים: ${SORT_LABELS[sortOrder]}`}
+                                    size="sm"
+                                    className="data-[state=open]:bg-slate-200 data-[state=open]:text-slate-700"
+                                >
+                                    <ArrowDownUp size={14} />
+                                </IconButton>
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                                <DropdownMenu.Content align="start" sideOffset={4} collisionPadding={8} className={MENU_CLASS}>
+                                    <DropdownMenu.RadioGroup value={sortOrder} onValueChange={value => setSortOrder(value as SortOrder)}>
+                                        {SORT_ORDERS.map(order => (
+                                            <DropdownMenu.RadioItem key={order} value={order} className={MENU_ITEM_CLASS}>
+                                                <span className="w-3.5 shrink-0">
+                                                    <DropdownMenu.ItemIndicator><Check size={14} /></DropdownMenu.ItemIndicator>
+                                                </span>
+                                                {SORT_LABELS[order]}
+                                            </DropdownMenu.RadioItem>
+                                        ))}
+                                    </DropdownMenu.RadioGroup>
+                                </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                        </DropdownMenu.Root>
                         {hasRoles && (
                             <IconButton
                                 label={showBadges ? 'הסתרת תפקידים' : 'הצגת תפקידים'}

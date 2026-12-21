@@ -176,6 +176,93 @@ describe('EmployeeSidebar', () => {
         });
     });
 
+    describe('sorting', () => {
+        // Id order (the order given), name order and shift order all differ
+        const RON = testEmployee(1, { user: { ...testEmployee(1).user!, first_name: 'רונה' }, position_ids: [GUARD.id] });
+        const AVI = testEmployee(2, { user: { ...testEmployee(2).user!, first_name: 'אבי' } });
+        const DANA = testEmployee(3, { user: { ...testEmployee(3).user!, first_name: 'דנה' }, position_ids: [GUARD.id] });
+        // Dana 2 shifts, Ron and Avi 1 each
+        const SHIFTS: Assignment[] = [
+            { employee_id: DANA.id, shift_id: MORNING.id, date: WEEK[0], position_id: GUARD.id },
+            { employee_id: DANA.id, shift_id: MORNING.id, date: WEEK[1], position_id: GUARD.id },
+            { employee_id: RON.id, shift_id: EVENING.id, date: WEEK[0], position_id: GUARD.id },
+            { employee_id: AVI.id, shift_id: EVENING.id, date: WEEK[1], position_id: GUARD.id },
+        ];
+
+        const renderSorted = (props: Partial<Props> = {}) =>
+            renderSidebar({ employeesMap: byId(RON, AVI, DANA), assignments: SHIFTS, ...props });
+        /** The sort icon; its name says the current order. */
+        const sortButton = () => screen.getByRole('button', { name: /^מיון עובדים: / });
+        const chooseSort = async (user: ReturnType<typeof renderSorted>['user'], label: string) => {
+            await user.click(sortButton());
+            await user.click(await screen.findByRole('menuitemradio', { name: label }));
+        };
+        /** The listed names, top to bottom. */
+        const order = () => screen.getAllByText(/^(רונה 1|אבי 2|דנה 3)$/).map(el => el.textContent);
+
+        it('offers the two orders from the icon, alphabetical by default', async () => {
+            const { user } = renderSorted();
+
+            expect(sortButton()).toHaveAccessibleName('מיון עובדים: לפי א-ב');
+            expect(order()).toEqual(['אבי 2', 'דנה 3', 'רונה 1']);
+
+            await user.click(sortButton());
+            const options = await screen.findAllByRole('menuitemradio');
+            expect(options.map(o => o.textContent)).toEqual(['לפי א-ב', 'לפי מספר משמרות']);
+            expect(options[0]).toHaveAttribute('aria-checked', 'true');
+            expect(options[1]).toHaveAttribute('aria-checked', 'false');
+        });
+
+        it('sorts by shifts, most first, equal counts by name, and back', async () => {
+            const { user } = renderSorted();
+
+            await chooseSort(user, 'לפי מספר משמרות');
+            expect(order()).toEqual(['דנה 3', 'אבי 2', 'רונה 1']);
+            expect(sortButton()).toHaveAccessibleName('מיון עובדים: לפי מספר משמרות');
+            // Choosing closes the menu
+            expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+            await chooseSort(user, 'לפי א-ב');
+            expect(order()).toEqual(['אבי 2', 'דנה 3', 'רונה 1']);
+        });
+
+        it('remembers the choice', async () => {
+            const { user, unmount } = renderSorted();
+            await chooseSort(user, 'לפי מספר משמרות');
+            unmount();
+
+            renderSorted();
+
+            expect(sortButton()).toHaveAccessibleName('מיון עובדים: לפי מספר משמרות');
+            expect(order()).toEqual(['דנה 3', 'אבי 2', 'רונה 1']);
+        });
+
+        it('falls back to alphabetical for an order it no longer offers', () => {
+            localStorage.setItem('schedule.sidebar.sort', 'default');
+
+            renderSorted();
+
+            expect(sortButton()).toHaveAccessibleName('מיון עובדים: לפי א-ב');
+            expect(order()).toEqual(['אבי 2', 'דנה 3', 'רונה 1']);
+        });
+
+        it('sorts what the role filter leaves', async () => {
+            const { user } = renderSorted();
+
+            await chooseSort(user, 'לפי מספר משמרות');
+            await user.selectOptions(screen.getByRole('combobox', { name: 'סינון לפי תפקיד' }), 'מאבטח');
+
+            expect(order()).toEqual(['דנה 3', 'רונה 1']);
+        });
+
+        it('sorts what the search leaves', () => {
+            // Matches Rona and Dana, not Avi
+            renderSorted({ searchQuery: 'נה' });
+
+            expect(order()).toEqual(['דנה 3', 'רונה 1']);
+        });
+    });
+
     describe('a row', () => {
         const countBox = () => screen.getByRole('button', { name: 'לחיצה לעריכת אילוצים: עובד 1' });
 

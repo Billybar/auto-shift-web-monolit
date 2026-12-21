@@ -680,6 +680,25 @@ describe('SchedulePage', () => {
         });
     });
 
+    describe('the employee list', () => {
+        it("sorts the sidebar by the week's shifts", async () => {
+            localStorage.clear();
+            // Listed before Dana by name (the default order), with no shift this week
+            const YOSSI = testEmployee(1, { location_id: LOCATION, position_ids: [GUARD.id], primary_position_id: GUARD.id });
+            vi.mocked(getEmployeesByLocation).mockResolvedValue([DANA, YOSSI]);
+            const { user } = renderPage();
+            const sidebarOrder = async () => (await screen.findAllByRole('button', { name: /^לחיצה לעריכת אילוצים: / }))
+                .map(button => button.getAttribute('aria-label'));
+
+            expect(await sidebarOrder()).toEqual(['לחיצה לעריכת אילוצים: עובד 1', 'לחיצה לעריכת אילוצים: עובד 9']);
+
+            await user.click(screen.getByRole('button', { name: 'מיון עובדים: לפי א-ב' }));
+            await user.click(await screen.findByRole('menuitemradio', { name: 'לפי מספר משמרות' }));
+
+            expect(await sidebarOrder()).toEqual(['לחיצה לעריכת אילוצים: עובד 9', 'לחיצה לעריכת אילוצים: עובד 1']);
+        });
+    });
+
     describe('shift order', () => {
         it("moves a shift up the board and saves the location's new order", async () => {
             const EVENING = testShift(2, { name: 'ערב', start_time: '15:00', end_time: '23:00', category: 'evening', location_id: LOCATION });
