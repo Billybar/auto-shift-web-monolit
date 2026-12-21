@@ -1,0 +1,23 @@
+# Throwaway Postgres for scripts/check_migrations.py, which restores a schema-only dump of production
+# into it and runs the Alembic migrations. The script starts and stops it.
+# Same image as production's db (postgres:15, not alpine), so the dump restores the same way.
+# Separate from dev (:5432), pytest (:5433) and e2e (:5434).
+#   docker compose -f docker-compose.migration-check-db.yml up -d --wait
+name: autoshift-migcheck
+
+services:
+  db_migcheck:
+    image: postgres:15
+    environment:
+      - POSTGRES_USER=migcheck_user
+      - POSTGRES_PASSWORD=migcheck_pass
+      - POSTGRES_DB=migcheck_db
+    ports:
+      - "127.0.0.1:5435:5432"
+    tmpfs:
+      - /var/lib/postgresql/data  # No volume: data is gone when the container stops
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migcheck_user -d migcheck_db"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

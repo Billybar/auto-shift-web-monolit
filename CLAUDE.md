@@ -40,6 +40,7 @@ The backend uses a CP-SAT solver to generate weekly schedules from employee cons
 - `docker-compose.test.yml` runs an isolated `db_test` with a healthcheck, plus a `sut` service that runs `pytest`.
 - `docker-compose.demo.yml` runs the public demo next to production: the same image with its own disposable DB. See "Demo instance" below.
 - `docker-compose.e2e-db.yml` (project `autoshift-e2e`, `127.0.0.1:5434`) is the throwaway Postgres of the Playwright tests; `frontend/e2e/backend.mjs` starts it and the run's teardown stops it.
+- `docker-compose.migration-check-db.yml` (project `autoshift-migcheck`, `127.0.0.1:5435`, postgres:15 like production) is the throwaway Postgres of `scripts/check_migrations.py`, which starts and stops it.
 - The root `package.json` is a leftover. The real web dependencies are in `frontend/package.json`.
 
 ## Commands
@@ -55,6 +56,12 @@ uvicorn main:app --reload           # Swagger at http://localhost:8000/docs
 
 # Migrations
 alembic revision --autogenerate -m "describe change"
+python scripts/check_migrations.py  # before deploying a migration: production's schema → upgrade, downgrade, upgrade (see Coding Rule 5). Uses .venv and Docker; --dump PATH, --strict (drift fails too), --keep
+
+# The check's dump: on the server, from the app folder. Schema and the alembic_version row only, no data.
+# Copy it to migration-check/prod-schema.sql (gitignored) with scp, then delete it on the server. Run `docker pull postgres:15` locally first.
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --schema-only --no-owner --no-privileges' > prod-schema.sql
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only -t alembic_version' >> prod-schema.sql
 
 # Tests (isolated Postgres)
 docker-compose -f docker-compose.test.yml up --build --abort-on-container-exit
@@ -174,6 +181,7 @@ A public demo where every visitor gets a private, seeded sandbox with one click 
 4. **Every endpoint declares `response_model`** and takes a Pydantic input schema. Partial updates use `model_dump(exclude_unset=True)`. Validate numeric bounds with `Field(ge=...)`.
 5. **Schema changes go through Alembic**: edit `models.py`, then run `alembic revision --autogenerate`, then review the migration. `Base.metadata.create_all` at startup does not migrate existing tables. Enum values stay lowercase.
    - The migration chain has no step that creates the tables, so `alembic upgrade head` fails on an empty DB. Never run it on one. Start the app instead: `init_schema()` in `app/core/database.py` sees that the DB has no tables, runs `create_all`, and stamps the Alembic head. After that, `alembic upgrade head` applies only new migrations. A DB that already has tables is never stamped.
+   - The tests build their tables with `create_all` and never run a migration. Before deploying one, take a fresh dump of production's schema and run `python scripts/check_migrations.py`. It restores the dump into a throwaway Postgres, adds one synthetic row per table (nullable columns stay NULL), runs upgrade → downgrade to production's revision → upgrade, and reports the drift left against `models.py`. It only connects to its own DB on :5435 (`assert_throwaway_url`). One row per table can't stand in for real data, so a migration that changes existing rows still needs a review by hand.
 6. **Keep bulk writes in one transaction.** Commit once at the end. Raise `HTTPException` with `status.HTTP_*` constants.
 7. **Read config from env vars only, through `app/core/config.py`.** Add a new setting there and in `.env.example`. Never hardcode secrets or commit `.env`.
 8. **Log through `logging.getLogger(__name__)`**, not `print`. Never log passwords, OTPs, or tokens.

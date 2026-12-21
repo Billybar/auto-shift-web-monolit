@@ -59,3 +59,6 @@ docker-compose.override.yml
 
 # Playwright MCP browser captures (may hold personal data)
 .playwright-mcp/
+
+# Schema dumps of production for scripts/check_migrations.py
+migration-check/
