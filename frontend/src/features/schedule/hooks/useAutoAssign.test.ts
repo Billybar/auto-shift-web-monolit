@@ -90,7 +90,7 @@ describe('useAutoAssign', () => {
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
         expect(result.current.issue).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם עם הערות' });
         expect(result.current.issue?.items?.[0]).toMatch(/^emp 8: אילוץ "חייב" .*shift 1.* לא התקיים, בגלל החלקים המוקפאים$/);
-        expect(result.current.issue?.items?.[1]).toBe('emp 9: מינימום המשמרות הורד מ-4 ל-2, כי אין לו מספיק ימים זמינים מחוץ לחלקים המוקפאים');
+        expect(result.current.issue?.items?.[1]).toBe('emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים מחוץ לחלקים המוקפאים');
     });
 
     it("doesn't blame a freeze when nothing is frozen", async () => {
@@ -100,7 +100,20 @@ describe('useAutoAssign', () => {
         const { result } = renderAutoAssign();
         await act(() => result.current.run());
 
-        expect(result.current.issue?.items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי אין לו מספיק ימים זמינים']);
+        expect(result.current.issue?.items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים']);
+    });
+
+    it('says when the engine could not prove the cut is the smallest', async () => {
+        vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({
+            warnings: [
+                { code: 'min_shifts_lowered', employee_id: 9, requested: 4, applied: 2 },
+                { code: 'min_shifts_cut_unproven' },
+            ],
+        }));
+        const { result } = renderAutoAssign();
+        await act(() => result.current.run());
+
+        expect(result.current.issue?.items?.[1]).toBe('המנוע לא הספיק לוודא שהורדת המינימום היא הקטנה ביותר האפשרית. אפשר להריץ שוב.');
     });
 
     it('keeps the board and explains an infeasible week', async () => {

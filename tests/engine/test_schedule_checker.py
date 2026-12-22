@@ -276,15 +276,16 @@ def test_weekend_streak_flagged_even_with_a_must_work_mark():
     assert codes(result.violations) == ["weekend_streak"]
 
 
-def test_weekend_rule_lowers_the_weekly_minimum():
+def test_weekend_rule_doesnt_lower_the_minimum_the_warning_reports():
+    """The requested minimum is reported even when the weekend rule takes the shifts that would meet it."""
     demand = {(EVENING, FRI, DEFAULT_POSITION): 1, (MORNING, SAT, DEFAULT_POSITION): 1, (MORNING, 0, DEFAULT_POSITION): 1}
     settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=3, max_shifts_per_week=7)}
 
-    limited = check([at(MORNING, 0)], states=_weekend_state(3), settings=settings, demand=demand, rules=WEEKEND_RULE)
-    unlimited = check([at(MORNING, 0)], states=_weekend_state(3), settings=settings, demand=demand)
+    result = check([at(MORNING, 0)], states=_weekend_state(3), settings=settings, demand=demand, rules=WEEKEND_RULE)
 
-    assert limited.violations == []
-    assert codes(unlimited.violations) == ["min_shifts"]
+    assert result.violations == []
+    assert codes(result.warnings) == ["min_shifts"]
+    assert (result.warnings[0].count, result.warnings[0].limit) == (1, 3)
 
 
 def test_cannot_work():
@@ -335,12 +336,13 @@ def test_min_shifts():
 
     result = check([at(MORNING, 0)], settings=settings)
 
-    assert codes(result.violations) == ["min_shifts"]
-    assert (result.violations[0].count, result.violations[0].limit) == (1, 3)
+    assert result.violations == []
+    assert codes(result.warnings) == ["min_shifts"]
+    assert (result.warnings[0].count, result.warnings[0].limit) == (1, 3)
 
 
-def test_min_shifts_is_lowered_to_workable_days():
-    """Blocked on every day but two, so a minimum of 5 means 2, as in the engine."""
+def test_min_shifts_warns_against_the_requested_minimum():
+    """Blocked on every day but two: still reported against the minimum of 5, as a warning only."""
     settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=5, max_shifts_per_week=6)}
     constraints = [
         constraint(1, d, [s.id for s in SHIFTS], ConstraintType.CANNOT_WORK)
@@ -350,6 +352,15 @@ def test_min_shifts_is_lowered_to_workable_days():
     result = check([at(MORNING, 0), at(MORNING, 1)], settings=settings, constraints=constraints)
 
     assert result.violations == []
+    assert [(w.code, w.count, w.limit) for w in result.warnings] == [("min_shifts", 2, 5)]
+
+
+def test_min_shifts_met_has_no_warning():
+    settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=2, max_shifts_per_week=6)}
+
+    result = check([at(MORNING, 0), at(MORNING, 1)], settings=settings)
+
+    assert result.warnings == []
 
 
 def test_position_not_held():
@@ -403,6 +414,11 @@ def _engine_week_passes(employees, *, settings=None, states=None, constraints=No
         rules=rules,
     )
     assert checked.violations == []
+    # The minimums the checker finds short are exactly the ones the engine lowered
+    assert sorted((w.employee_id, w.count, w.limit) for w in checked.warnings) == sorted(
+        (m.employee_id, m.applied, m.requested) for m in result.lowered_min_shifts
+    )
+    return result
 
 
 def test_engine_output_passes_with_history():
@@ -445,3 +461,14 @@ def test_engine_output_passes_with_requests_and_limits():
     ]
 
     _engine_week_passes(employees, settings=settings, constraints=constraints)
+
+
+def test_engine_output_passes_when_minimums_are_cut():
+    """7 slots for two minimums of 6: the engine cuts them, and the checker warns about exactly those cuts."""
+    employees = [Employee(id=i, is_active=True) for i in (1, 2)]
+    settings = {i: EmployeeSettings(employee_id=i, min_shifts_per_week=6, max_shifts_per_week=7) for i in (1, 2)}
+    demand = {(MORNING, d): 1 for d in range(7)}
+
+    result = _engine_week_passes(employees, settings=settings, demand=demand)
+
+    assert sorted(m.applied for m in result.lowered_min_shifts) == [3, 4]

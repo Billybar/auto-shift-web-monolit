@@ -10,10 +10,10 @@ import type { NameLookups } from './scheduleLabels';
 import { boardKeyOf } from './scheduleWeek';
 
 // Shown when the solver finds no schedule that satisfies every hard rule (see ConstraintManager).
-// Missing people no longer fail the run: those slots come back empty and are listed instead.
+// Missing people no longer fail the run: those slots come back empty and are listed instead. Nor does a
+// weekly minimum: the engine lowers it when the week can't meet it (min_shifts_lowered).
 export const INFEASIBLE_CAUSES = [
     'אילוצי "חייב" שמתנגשים זה בזה או עם כללי המנוחה (פחות מ-8 שעות בין משמרות, למשל לילה ולמחרת בוקר), או שתי משמרות באותו יום',
-    'מינימום משמרות שבועי של עובד שלא מתיישב עם האילוצים שלו (למשל רצף של 7 ימי עבודה)',
     'מקסימום משמרות שבועי שנמוך ממספר אילוצי "חייב" של העובד',
 ];
 
@@ -41,7 +41,9 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
             case 'must_work_frozen':
                 return `${employeeName(warning.employee_id)}: אילוץ "חייב" ב${formatDayLabel(warning.date)} (${shiftName(warning.shift_id)}) לא התקיים, בגלל החלקים המוקפאים`;
             case 'min_shifts_lowered':
-                return `${employeeName(warning.employee_id)}: מינימום המשמרות הורד מ-${warning.requested} ל-${warning.applied}, כי אין לו מספיק ימים זמינים${hasFreeze ? ' מחוץ לחלקים המוקפאים' : ''}`;
+                return `${employeeName(warning.employee_id)}: מינימום המשמרות הורד מ-${warning.requested} ל-${warning.applied}, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים${hasFreeze ? ' מחוץ לחלקים המוקפאים' : ''}`;
+            case 'min_shifts_cut_unproven':
+                return 'המנוע לא הספיק לוודא שהורדת המינימום היא הקטנה ביותר האפשרית. אפשר להריץ שוב.';
         }
     });
     return [...gaps, ...warnings];

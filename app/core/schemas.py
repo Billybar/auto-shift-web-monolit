@@ -584,16 +584,24 @@ class MustWorkFrozenWarning(BaseModel):
 
 class MinShiftsLoweredWarning(BaseModel):
     """
-    The weekly minimum was more than the days the employee can work (or, with a freeze, than the
-    shifts they could get around the frozen parts), so it was lowered.
+    The week couldn't give the employee their weekly minimum within the rules and the marks (or
+    around the frozen parts), so it was lowered. The engine lowers minimums only when nothing else
+    works, by the smallest total, spread as evenly as possible between the employees.
     """
     code: Literal["min_shifts_lowered"] = "min_shifts_lowered"
     employee_id: int
     requested: int
     applied: int
 
+class MinShiftsCutUnprovenWarning(BaseModel):
+    """The engine ran out of time before proving that the lowered minimums are the smallest cut possible."""
+    code: Literal["min_shifts_cut_unproven"] = "min_shifts_cut_unproven"
+
 AutoScheduleWarning = Annotated[
-    Union[EmployeeSkippedWarning, MustWorkIgnoredWarning, MustWorkFrozenWarning, MinShiftsLoweredWarning],
+    Union[
+        EmployeeSkippedWarning, MustWorkIgnoredWarning, MustWorkFrozenWarning, MinShiftsLoweredWarning,
+        MinShiftsCutUnprovenWarning,
+    ],
     Field(discriminator="code"),
 ]
 
@@ -663,12 +671,6 @@ class MaxShiftsViolation(_ScheduleIssue):
     count: int
     limit: int
 
-class MinShiftsViolation(_ScheduleIssue):
-    """Fewer shifts than the weekly minimum, lowered to the days the employee can work."""
-    code: Literal["min_shifts"] = "min_shifts"
-    count: int
-    limit: int
-
 class PositionNotHeldViolation(_ScheduleIssue):
     code: Literal["position_not_held"] = "position_not_held"
     position_id: int
@@ -678,15 +680,25 @@ class PositionNotHeldViolation(_ScheduleIssue):
 ScheduleViolation = Annotated[
     Union[
         TwoShiftsSameDayViolation, ShortRestViolation, WorkStreakViolation, WeekendStreakViolation,
-        CannotWorkViolation, MustWorkMissedViolation, MaxShiftsViolation, MinShiftsViolation,
-        PositionNotHeldViolation,
+        CannotWorkViolation, MustWorkMissedViolation, MaxShiftsViolation, PositionNotHeldViolation,
     ],
     Field(discriminator="code"),
 ]
 
+class MinShiftsWarning(_ScheduleIssue):
+    """
+    Fewer shifts than the employee's weekly minimum, as requested. Not a violation: the engine
+    itself lowers a minimum when the week can't meet it.
+    """
+    code: Literal["min_shifts"] = "min_shifts"
+    count: int
+    limit: int
+
 class ScheduleCheckResponse(BaseModel):
     # Hard rules the engine never breaks (soft rules are not checked)
     violations: List[ScheduleViolation] = []
+    # Worth a look but not broken rules. One kind for now; make it a discriminated union when a second arrives
+    warnings: List[MinShiftsWarning] = []
 
 # =======================
 # Constraints

@@ -444,6 +444,8 @@ def generate_weekly_schedule(
         schemas.MinShiftsLoweredWarning(employee_id=m.employee_id, requested=m.requested, applied=m.applied)
         for m in result.lowered_min_shifts
     ]
+    if result.lowered_min_shifts and not result.min_shifts_cut_proven:
+        warnings.append(schemas.MinShiftsCutUnprovenWarning())
 
     return schemas.AutoScheduleResponse(
         status=result.status,
@@ -529,4 +531,5 @@ def check_weekly_schedule(
     )
     return schemas.ScheduleCheckResponse(
         violations=[_violation_adapter.validate_python(_issue_payload(v, start_date)) for v in result.violations],
+        warnings=[schemas.MinShiftsWarning.model_validate(_issue_payload(w, start_date)) for w in result.warnings],
     )

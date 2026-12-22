@@ -1,6 +1,10 @@
+from ortools.sat.python import cp_model
+
 from app.core.constants import DEFAULT_LOCATION_WEIGHTS
-from app.core.enums import ConstraintType
+from app.core.enums import ConstraintType, DoubleShiftPreference
 from app.core.models import Employee, ShiftDefinition, LocationWeights, EmployeeSettings
+from app.engine.constraints_manager import ConstraintManager
+from app.engine.employee_history import EmployeeHistoricalState
 from app.engine.solver import ShiftOptimizer
 from tests.engine.helpers import QUIET, constraint, solve, worked
 
@@ -185,3 +189,241 @@ def test_prefer_to_on_a_row_the_employee_cannot_fill_is_dropped_without_penalty(
     assert [(a.employee_id, a.shift_id) for a in result.assignments] == [(1, 2)]
     assert result.penalty == 0
     assert result.ignored_must_work == []
+
+
+# --- The weekly minimum: lowered only when the week can't meet it, by the smallest total, spread ---
+
+MORNING_NIGHT = [
+    ShiftDefinition(id=1, name="Morning", start_time="07:00", end_time="15:00"),
+    ShiftDefinition(id=3, name="Night", start_time="23:00", end_time="07:00"),
+]
+THREE_SHIFTS = [
+    ShiftDefinition(id=1, name="Morning", start_time="07:00", end_time="15:00"),
+    ShiftDefinition(id=2, name="Evening", start_time="15:00", end_time="23:00"),
+    ShiftDefinition(id=3, name="Night", start_time="23:00", end_time="07:00"),
+]
+
+
+def _employees(*ids):
+    return [Employee(id=i, is_active=True) for i in ids]
+
+
+def _minimum(emp_id, min_shifts, max_shifts=7, **kwargs):
+    return EmployeeSettings(employee_id=emp_id, min_shifts_per_week=min_shifts, max_shifts_per_week=max_shifts, **kwargs)
+
+
+def _lowered(result):
+    return sorted((m.employee_id, m.requested, m.applied) for m in result.lowered_min_shifts)
+
+
+def _solve_with_total_cut_at_most(monkeypatch, cap, *args, **kwargs):
+    """solve(), with the total of the minimums' cuts capped, to show a smaller cut is impossible."""
+    original = ConstraintManager.relaxation_cost
+
+    def capped(self):
+        self.model.Add(sum(self.min_shifts_slack.values()) <= cap)
+        return original(self)
+
+    monkeypatch.setattr(ConstraintManager, "relaxation_cost", capped)
+    try:
+        return solve(*args, **kwargs)
+    finally:
+        monkeypatch.setattr(ConstraintManager, "relaxation_cost", original)
+
+
+def test_minimum_cut_for_rest_between_shifts():
+    """Two open days, but night (day 0) then morning (day 1) leaves no rest: one shift is all the week gives."""
+    result = solve(
+        _employees(1), MORNING_NIGHT, {(3, 0): 1, (1, 1): 1}, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 2)}, num_days=2,
+    )
+
+    assert result.status == "OPTIMAL"
+    assert worked(result, 1) == 1
+    assert _lowered(result) == [(1, 2, 1)]
+    assert result.min_shifts_cut_proven
+
+
+def test_minimum_cut_for_rest_after_last_week():
+    """Last week's shift ended at 07:00 on day 0, so the 07:00 morning that day is out."""
+    states = {1: EmployeeHistoricalState(employee_id=1, last_shift_end=7 * 60)}
+
+    result = solve(
+        _employees(1), SHIFTS, {(1, 0): 1}, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 1)}, states=states, num_days=1,
+    )
+
+    assert result.status == "OPTIMAL"
+    assert worked(result, 1) == 0
+    assert _lowered(result) == [(1, 1, 0)]
+
+
+def test_minimum_cut_for_the_work_streak():
+    """Six days in a row at the end of last week: day 0 would be the seventh."""
+    states = {1: EmployeeHistoricalState(employee_id=1, history_streak=6)}
+
+    result = solve(
+        _employees(1), SHIFTS, {(1, 0): 1}, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 1)}, states=states, num_days=1,
+    )
+
+    assert result.status == "OPTIMAL"
+    assert _lowered(result) == [(1, 1, 0)]
+
+
+def test_minimum_cut_when_employees_compete_for_the_slots():
+    """Two minimums of 4 and 5 slots: 3 shifts are cut in all, 2 from one and 1 from the other."""
+    demand = {(1, d): 1 for d in range(5)}
+
+    result = solve(
+        _employees(1, 2), SHIFTS, demand, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 4), 2: _minimum(2, 4)},
+    )
+
+    assert result.status == "OPTIMAL"
+    assert result.unfilled == []
+    assert sorted(m.applied for m in result.lowered_min_shifts) == [2, 3]
+
+
+def test_minimum_above_the_maximum_is_cut_to_the_maximum():
+    demand = {(1, d): 1 for d in range(7)}
+
+    result = solve(
+        _employees(1), SHIFTS, demand, weights=LocationWeights(**QUIET), settings={1: _minimum(1, 5, max_shifts=3)},
+    )
+
+    assert result.status == "OPTIMAL"
+    assert worked(result, 1) == 3
+    assert _lowered(result) == [(1, 5, 3)]
+
+
+def test_minimum_above_seven_kept_with_double_shifts():
+    """An employee allowed 2 shifts a day can reach a minimum of 8 in 6 days, so nothing is cut."""
+    demand = {(s.id, d): 1 for s in THREE_SHIFTS for d in range(7)}
+    settings = {1: _minimum(1, 8, max_shifts=8, double_shift_pref=DoubleShiftPreference.DONT_CARE)}
+
+    result = solve(_employees(1), THREE_SHIFTS, demand, weights=LocationWeights(**QUIET), settings=settings)
+
+    assert result.status in ("OPTIMAL", "FEASIBLE")
+    assert worked(result, 1) == 8
+    assert result.lowered_min_shifts == []
+
+
+def test_minimum_cut_is_spread_between_employees():
+    """4 slots for two minimums of 3: each loses 1, rather than one losing 2."""
+    demand = {(1, d): 1 for d in range(4)}
+
+    result = solve(
+        _employees(1, 2), SHIFTS, demand, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 3), 2: _minimum(2, 3)},
+    )
+
+    assert _lowered(result) == [(1, 3, 2), (2, 3, 2)]
+
+
+def test_minimum_cut_spread_beats_the_penalties():
+    """Employee 2 is the costly choice (secondary role), yet the cut is still split 1 and 1."""
+    demand = {(1, d): 1 for d in range(4)}
+    weights = LocationWeights(**{**QUIET, "secondary_position": 100})
+
+    result = solve(
+        _employees(1, 2), SHIFTS, demand, weights=weights,
+        settings={1: _minimum(1, 3), 2: _minimum(2, 3)}, primary={1: 1, 2: None},
+    )
+
+    assert _lowered(result) == [(1, 3, 2), (2, 3, 2)]
+
+
+def test_nothing_cut_when_the_week_meets_every_minimum():
+    demand = {(1, d): 1 for d in range(7)}
+
+    result = solve(
+        _employees(1, 2), SHIFTS, demand, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 3), 2: _minimum(2, 3)},
+    )
+
+    assert result.status == "OPTIMAL"
+    assert result.lowered_min_shifts == []
+    assert worked(result, 1) >= 3 and worked(result, 2) >= 3
+
+
+def test_minimum_never_lowered_to_fill_a_slot():
+    """Meeting a minimum comes before filling slots: the employee's 2 shifts stay, a third slot stays empty."""
+    demand = {(1, 0): 1, (1, 1): 1, (1, 2): 1}
+    settings = {1: _minimum(1, 2, max_shifts=2), 2: _minimum(2, 1, max_shifts=1)}
+    # Employee 2 can only take day 0, the one slot employee 1 also needs
+    constraints = [constraint(2, d, [1, 2], ConstraintType.CANNOT_WORK) for d in (1, 2)]
+
+    result = solve(
+        _employees(1, 2), SHIFTS, demand, weights=LocationWeights(**QUIET),
+        settings=settings, constraints=constraints, num_days=3,
+    )
+
+    assert result.lowered_min_shifts == []
+    assert worked(result, 1) == 2 and worked(result, 2) == 1
+
+
+def test_minimum_cut_is_the_smallest_possible(monkeypatch):
+    """The cut of 3 in the competition case can't be 2."""
+    demand = {(1, d): 1 for d in range(5)}
+    args = (_employees(1, 2), SHIFTS, demand)
+    kwargs = dict(weights=LocationWeights(**QUIET), settings={1: _minimum(1, 4), 2: _minimum(2, 4)})
+
+    assert sum(m.requested - m.applied for m in solve(*args, **kwargs).lowered_min_shifts) == 3
+    smaller = _solve_with_total_cut_at_most(monkeypatch, 2, *args, **kwargs)
+
+    assert smaller.status == "FAILED"
+    assert smaller.failure_reason == "infeasible"
+
+
+class _UnprovenSolver(cp_model.CpSolver):
+    """Solves for real, but reports that it stopped before proving anything."""
+
+    def solve(self, model, *args, **kwargs):
+        super().solve(model, *args, **kwargs)
+        return cp_model.FEASIBLE
+
+    @property
+    def best_objective_bound(self):
+        return 0.0
+
+
+def _phase_one_unproven(monkeypatch):
+    original = ShiftOptimizer._new_solver
+    calls = []
+
+    def new_solver(self, time_limit):
+        solver = original(self, time_limit)
+        if not calls:
+            unproven = _UnprovenSolver()
+            unproven.parameters.copy_from(solver.parameters)
+            solver = unproven
+        calls.append(time_limit)
+        return solver
+
+    monkeypatch.setattr(ShiftOptimizer, "_new_solver", new_solver)
+
+
+def test_cut_unproven_when_phase_one_stops_on_the_time_limit(monkeypatch):
+    _phase_one_unproven(monkeypatch)
+    demand = {(1, d): 1 for d in range(4)}
+
+    result = solve(
+        _employees(1, 2), SHIFTS, demand, weights=LocationWeights(**QUIET),
+        settings={1: _minimum(1, 3), 2: _minimum(2, 3)},
+    )
+
+    assert result.status == "FEASIBLE"
+    assert result.lowered_min_shifts != []
+    assert result.min_shifts_cut_proven is False
+
+
+def test_nothing_cut_is_always_proven(monkeypatch):
+    _phase_one_unproven(monkeypatch)
+
+    result = solve(
+        _employees(1), SHIFTS, {(1, 0): 1}, weights=LocationWeights(**QUIET), settings={1: _minimum(1, 1)}, num_days=1,
+    )
+
+    assert result.lowered_min_shifts == []
+    assert result.min_shifts_cut_proven is True

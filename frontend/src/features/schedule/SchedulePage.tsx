@@ -134,7 +134,13 @@ export default function SchedulePage() {
         try {
             const result = await scheduleCheck.run();
             if (result && result.violations.length === 0) {
-                notify.success("לא נמצאו הפרות", "הסידור עומד בכל הכללים הקשיחים.");
+                const notes = result.warnings.length;
+                notify.success(
+                    "לא נמצאו הפרות",
+                    notes > 0
+                        ? `הסידור עומד בכל הכללים הקשיחים. נמצאו ${notes} הערות (מפורטות מעל הלוח).`
+                        : "הסידור עומד בכל הכללים הקשיחים.",
+                );
             }
         } catch (error) {
             notify.error(error, "בדיקת הסידור נכשלה");
@@ -342,6 +348,18 @@ export default function SchedulePage() {
                             >
                                 המשמרות שמפרות כלל מסומנות בלוח באדום.
                             </InlineAlert>
+                        )}
+                        {/* Not broken rules: weekly minimums the board falls short of */}
+                        {!isEmployee && scheduleCheck.warningItems && scheduleCheck.warningItems.length > 0 && (
+                            <InlineAlert
+                                variant="warning"
+                                title={scheduleCheck.warningItems.length === 1
+                                    ? 'עובד אחד מתחת למינימום השבועי'
+                                    : `${scheduleCheck.warningItems.length} עובדים מתחת למינימום השבועי`}
+                                items={scheduleCheck.warningItems}
+                                onDismiss={scheduleCheck.dismissWarnings}
+                                className="shrink-0"
+                            />
                         )}
                         <ScheduleGrid
                             weekDates={week.dates}

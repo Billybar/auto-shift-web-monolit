@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkSchedule } from '@/api/assignments';
 import { apiError } from '@/test/apiErrors';
 import { testEmployee, testPosition, testShift } from '@/test/fixtures';
-import type { Assignment, ScheduleCell, ScheduleCheckResult, ScheduleViolation } from '@/types';
+import type { Assignment, ScheduleCell, ScheduleCheckResult, ScheduleCheckWarning, ScheduleViolation } from '@/types';
 import { formatDayLabel, makeNameLookups } from './scheduleLabels';
-import { describeViolation, placementKey, useScheduleCheck } from './useScheduleCheck';
+import { describeCheckWarning, describeViolation, placementKey, useScheduleCheck } from './useScheduleCheck';
 
 vi.mock('@/api/assignments', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/assignments')>()),
@@ -64,12 +64,18 @@ describe('describeViolation', () => {
             `עובד 7: לא שובץ ב${sunday} (בוקר / ערב) למרות אילוץ "חייב"`],
         ['max_shifts', violation({ code: 'max_shifts', count: 6, limit: 5 }),
             'עובד 7: 6 משמרות, מעל המקסימום השבועי (5)'],
-        ['min_shifts', violation({ code: 'min_shifts', count: 1, limit: 2 }),
-            'עובד 7: 1 משמרות, מתחת למינימום השבועי (2)'],
         ['position_not_held', violation({ code: 'position_not_held', position_id: 3, shift_id: 1, date: SUNDAY }),
             `עובד 7: משובץ ב${sunday} · בוקר בתפקיד role 3, שאינו מוגדר לו`],
     ])('describes %s', (_name, issue, expected) => {
         expect(describeViolation(issue, names)).toBe(expected);
+    });
+});
+
+const MIN_SHIFTS: ScheduleCheckWarning = { employee_id: 7, cells: [], code: 'min_shifts', count: 1, limit: 2 };
+
+describe('describeCheckWarning', () => {
+    it('describes min_shifts', () => {
+        expect(describeCheckWarning(MIN_SHIFTS, names)).toBe('עובד 7: 1 משמרות, מתחת למינימום השבועי (2)');
     });
 });
 
@@ -83,6 +89,7 @@ describe('useScheduleCheck', () => {
             violation({ code: 'two_shifts_same_day', date: SUNDAY, cells: [{ shift_id: 1, date: SUNDAY }, { shift_id: 2, date: SUNDAY }] }),
             violation({ code: 'cannot_work', shift_id: 1, date: SUNDAY, cells: [{ shift_id: 1, date: SUNDAY }] }),
         ],
+        warnings: [MIN_SHIFTS],
     };
 
     const renderCheck = (locationId: number | null = 5) =>
@@ -117,6 +124,22 @@ describe('useScheduleCheck', () => {
         expect(result.current.items).toEqual([twoShifts, cannotWork]);
         expect(result.current.issuesByPlacement.get(placementKey(7, 1, SUNDAY))).toEqual([twoShifts, cannotWork]);
         expect(result.current.issuesByPlacement.get(placementKey(7, 2, SUNDAY))).toEqual([twoShifts]);
+        expect(result.current.warningItems).toEqual([describeCheckWarning(MIN_SHIFTS, names)]);
+    });
+
+    it('dismisses the warnings alone, until the next check', async () => {
+        const { result } = renderCheck();
+        await act(() => result.current.run());
+
+        act(() => result.current.dismissWarnings());
+
+        expect(result.current.warningItems).toBeNull();
+        expect(result.current.items).toHaveLength(2);
+
+        vi.mocked(checkSchedule).mockResolvedValue({ ...RESULT });
+        await act(() => result.current.run());
+
+        expect(result.current.warningItems).toHaveLength(1);
     });
 
     it('checks a board that is only about to be shown, and keeps the result once it is', async () => {

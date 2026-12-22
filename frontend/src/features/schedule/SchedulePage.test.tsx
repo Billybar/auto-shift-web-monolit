@@ -22,7 +22,7 @@ import { apiError } from '@/test/apiErrors';
 import { testConstraintGroup, testEmployee, testLocation, testPosition, testShift, testUser } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/renderWithProviders';
 import { UserRole } from '@/types';
-import type { Assignment, LocationWeights, ScheduleViolation } from '@/types';
+import type { Assignment, LocationWeights, ScheduleCheckWarning, ScheduleViolation } from '@/types';
 import SchedulePage from './SchedulePage';
 
 // queries.ts reads these modules' fetchers, so whatever the page doesn't call stays real
@@ -91,6 +91,7 @@ const WEIGHTS: LocationWeights = {
 };
 
 const MAX_SHIFTS: ScheduleViolation = { code: 'max_shifts', employee_id: DANA.id, cells: [], count: 7, limit: 6 };
+const MIN_SHIFTS: ScheduleCheckWarning = { code: 'min_shifts', employee_id: DANA.id, cells: [], count: 1, limit: 3 };
 
 const setPublished = (isPublished: boolean) => vi.mocked(getSchedulePublication).mockImplementation(async (locationId, week) => ({
     location_id: locationId, week_start_date: week, is_published: isPublished,
@@ -135,7 +136,7 @@ describe('SchedulePage', () => {
         vi.mocked(getConstraintSubmissionStatus).mockResolvedValue({ week_start: '', pending_employee_ids: [] });
         setPublished(false);
         vi.mocked(saveAssignments).mockResolvedValue({ added: 1, updated: 0, removed: 0, unchanged: 2 });
-        vi.mocked(checkSchedule).mockResolvedValue({ violations: [] });
+        vi.mocked(checkSchedule).mockResolvedValue({ violations: [], warnings: [] });
         vi.mocked(getDemoStatus).mockResolvedValue({ enabled: false, sandbox_ttl_hours: 0 });
         vi.mocked(getScheduleCopies).mockResolvedValue([]);
         vi.mocked(getYalamPostLinks).mockResolvedValue([]);
@@ -214,7 +215,7 @@ describe('SchedulePage', () => {
         });
 
         it('names the broken rules before publishing anyway', async () => {
-            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS] });
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS], warnings: [] });
             const { user } = renderPage();
 
             const dialog = await openConfirm(user, 'פרסום');
@@ -267,7 +268,7 @@ describe('SchedulePage', () => {
             user.click(within(await openCopies(user)).getByRole('button', { name: 'טעינה ללוח: לפני' }));
 
         it('loads a copy as an unsaved draft, checks it, and only a save makes it real', async () => {
-            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS] });
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS], warnings: [] });
             const { user } = renderPage();
             await loadCopy(user);
 
@@ -431,7 +432,7 @@ describe('SchedulePage', () => {
         });
 
         it('lists the broken rules above the board until dismissed', async () => {
-            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS] });
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS], warnings: [] });
             const { user } = renderPage();
 
             await user.click(await screen.findByRole('button', { name: 'בדיקת סידור' }));
@@ -440,6 +441,33 @@ describe('SchedulePage', () => {
             expect(notify.success).not.toHaveBeenCalled();
             await user.click(screen.getByRole('button', { name: 'סגירה' }));
             expect(title).not.toBeInTheDocument();
+        });
+
+        it('lists the employees under their weekly minimum apart from the violations, and counts them in the toast', async () => {
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [], warnings: [MIN_SHIFTS] });
+            const { user } = renderPage();
+
+            await user.click(await screen.findByRole('button', { name: 'בדיקת סידור' }));
+
+            await waitFor(() => expect(notify.success).toHaveBeenCalledWith(
+                'לא נמצאו הפרות', 'הסידור עומד בכל הכללים הקשיחים. נמצאו 1 הערות (מפורטות מעל הלוח).',
+            ));
+            const alert = (await screen.findByText('עובד אחד מתחת למינימום השבועי')).closest('[role="alert"]') as HTMLElement;
+            expect(alert).toHaveTextContent('1 משמרות, מתחת למינימום השבועי (3)');
+            await user.click(within(alert).getByRole('button', { name: 'סגירה' }));
+            expect(screen.queryByText('עובד אחד מתחת למינימום השבועי')).not.toBeInTheDocument();
+        });
+
+        it('keeps the violations when the warnings are dismissed', async () => {
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS], warnings: [MIN_SHIFTS, { ...MIN_SHIFTS, employee_id: 10 }] });
+            const { user } = renderPage();
+
+            await user.click(await screen.findByRole('button', { name: 'בדיקת סידור' }));
+
+            const warnings = (await screen.findByText('2 עובדים מתחת למינימום השבועי')).closest('[role="alert"]') as HTMLElement;
+            await user.click(within(warnings).getByRole('button', { name: 'סגירה' }));
+            expect(screen.queryByText('2 עובדים מתחת למינימום השבועי')).not.toBeInTheDocument();
+            expect(screen.getByText('נמצאו 1 הפרות של כללים קשיחים')).toBeInTheDocument();
         });
 
         it('reports a failed check with a toast', async () => {
@@ -611,7 +639,7 @@ describe('SchedulePage', () => {
         };
 
         it('saves the rules and drops the last check, which may no longer match them', async () => {
-            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS] });
+            vi.mocked(checkSchedule).mockResolvedValue({ violations: [MAX_SHIFTS], warnings: [] });
             const { user } = renderPage();
             await user.click(await screen.findByRole('button', { name: 'בדיקת סידור' }));
             const checkTitle = await screen.findByText('נמצאו 1 הפרות של כללים קשיחים');

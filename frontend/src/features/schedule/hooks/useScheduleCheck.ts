@@ -2,7 +2,7 @@
 import { useState } from 'react';
 
 import { checkSchedule } from '@/api/assignments';
-import type { Assignment, ScheduleCell, ScheduleCheckResult, ScheduleViolation } from '@/types';
+import type { Assignment, ScheduleCell, ScheduleCheckResult, ScheduleCheckWarning, ScheduleViolation } from '@/types';
 import { formatDayLabel } from './scheduleLabels';
 import type { NameLookups } from './scheduleLabels';
 
@@ -39,10 +39,17 @@ export const describeViolation = (issue: ScheduleViolation, names: NameLookups):
             return `${who}: לא שובץ ב${formatDayLabel(issue.date)} (${issue.shift_ids.map(names.shiftName).join(' / ')}) למרות אילוץ "חייב"`;
         case 'max_shifts':
             return `${who}: ${issue.count} משמרות, מעל המקסימום השבועי (${issue.limit})`;
-        case 'min_shifts':
-            return `${who}: ${issue.count} משמרות, מתחת למינימום השבועי (${issue.limit})`;
         case 'position_not_held':
             return `${who}: משובץ ב${formatDayLabel(issue.date)} · ${names.shiftName(issue.shift_id)} בתפקיד ${names.positionName(issue.position_id)}, שאינו מוגדר לו`;
+    }
+};
+
+// One Hebrew line per warning (not a broken rule)
+export const describeCheckWarning = (issue: ScheduleCheckWarning, names: NameLookups): string => {
+    const who = names.employeeName(issue.employee_id);
+    switch (issue.code) {
+        case 'min_shifts':
+            return `${who}: ${issue.count} משמרות, מתחת למינימום השבועי (${issue.limit})`;
     }
 };
 
@@ -57,6 +64,8 @@ interface CheckState {
 export function useScheduleCheck(locationId: number | null, startDate: string, assignments: Assignment[], names: NameLookups) {
     const [state, setState] = useState<CheckState | null>(null);
     const [isChecking, setIsChecking] = useState(false);
+    // The result whose warnings were dismissed; a new check brings them back
+    const [warningsDismissedFor, setWarningsDismissedFor] = useState<ScheduleCheckResult | null>(null);
 
     // Any edit, week change or location change replaces `assignments`, which drops the result
     const result = state && state.assignments === assignments && state.locationId === locationId && state.startDate === startDate
@@ -78,9 +87,14 @@ export function useScheduleCheck(locationId: number | null, startDate: string, a
     };
 
     const clear = () => setState(null);
+    // Hides the warnings only; the violations and their marks stay
+    const dismissWarnings = () => setWarningsDismissedFor(result);
 
-    // Lines for the alert above the grid
+    // Lines for the alerts above the grid
     const items = result ? result.violations.map(v => describeViolation(v, names)) : null;
+    const warningItems = result && result !== warningsDismissedFor
+        ? result.warnings.map(w => describeCheckWarning(w, names))
+        : null;
 
     // The cards to mark, with the messages of the violations each is part of
     const issuesByPlacement = new Map<string, string[]>();
@@ -92,5 +106,5 @@ export function useScheduleCheck(locationId: number | null, startDate: string, a
         }
     });
 
-    return { result, items, issuesByPlacement, isChecking, run, clear };
+    return { result, items, warningItems, issuesByPlacement, isChecking, run, clear, dismissWarnings };
 }

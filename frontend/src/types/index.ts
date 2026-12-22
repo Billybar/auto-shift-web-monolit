@@ -674,7 +674,10 @@ export type AutoScheduleWarning =
     | { code: 'must_work_ignored'; employee_id: number; shift_id: number; date: string }
     // Couldn't be kept around the frozen parts
     | { code: 'must_work_frozen'; employee_id: number; shift_id: number; date: string }
-    | { code: 'min_shifts_lowered'; employee_id: number; requested: number; applied: number };
+    // Lowered only when the week couldn't meet it: by the smallest total, spread between the employees
+    | { code: 'min_shifts_lowered'; employee_id: number; requested: number; applied: number }
+    // The engine ran out of time before proving the lowered minimums are the smallest cut
+    | { code: 'min_shifts_cut_unproven' };
 
 // Result of POST /api/assignments/auto-generate/{location_id} (weekly_schedule_service.generate_weekly_schedule)
 export interface AutoScheduleResult {
@@ -704,13 +707,19 @@ export type ScheduleViolation = { employee_id: number; cells: ScheduleCell[] } &
     | { code: 'cannot_work'; shift_id: number; date: string }
     | { code: 'must_work_missed'; shift_ids: number[]; date: string }
     | { code: 'max_shifts'; count: number; limit: number }
-    | { code: 'min_shifts'; count: number; limit: number }
     | { code: 'position_not_held'; position_id: number; shift_id: number; date: string }
+);
+
+// Worth a look but not broken rules: fewer shifts than the requested weekly minimum (the engine itself
+// lowers a minimum the week can't meet)
+export type ScheduleCheckWarning = { employee_id: number; cells: ScheduleCell[] } & (
+    | { code: 'min_shifts'; count: number; limit: number }
 );
 
 // Result of POST /api/assignments/check/{location_id} (weekly_schedule_service.check_weekly_schedule); hard rules only
 export interface ScheduleCheckResult {
     violations: ScheduleViolation[];
+    warnings: ScheduleCheckWarning[];
 }
 
 // --- API errors ---

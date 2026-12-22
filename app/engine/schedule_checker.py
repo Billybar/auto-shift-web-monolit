@@ -6,15 +6,18 @@ CoverageModel; the soft rules of the objective are not. Rest is measured with ea
 (its start/end override, when set). Nothing looks past the end of the week. The location's hard
 rules (LocationRulesInput) must be the same instance the solver got, or the check would flag what
 auto-assign produced.
+
+The weekly minimum is a flexible rule: the engine lowers it when the week can't meet it, so a
+shortfall against the requested minimum goes to `warnings`, not `violations`.
 """
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from app.core import shift_timing
 from app.core.enums import ConstraintType, DoubleShiftPreference
-from app.engine.constraints_manager import weekend_must_work, weekend_streak_reached
+from app.engine.constraints_manager import weekend_streak_reached
 from app.engine.inputs import LocationRulesInput, WeeklyConstraintInput
-from app.engine.solver import is_eligible, workable_days
+from app.engine.solver import is_eligible
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class CheckIssue:
 @dataclass
 class CheckResult:
     violations: List[CheckIssue] = field(default_factory=list)
+    # Not broken rules, but worth a look: weekly minimums the week falls short of
+    warnings: List[CheckIssue] = field(default_factory=list)
 
 
 def _sort_key(issue: CheckIssue) -> Tuple[int, int, str]:
@@ -82,7 +87,6 @@ def check_schedule(
     """
     rules = rules or LocationRulesInput()
     timings = shift_timing.build_timings(shifts)
-    shift_ids = list(timings)
     weekend = shift_timing.weekend_cells(timings, num_days) if rules.limit_weekend_streak else frozenset()
     result = CheckResult()
     violations = result.violations
@@ -181,15 +185,11 @@ def check_schedule(
     # Employee requests: blocks always count; a must_work counts as the engine reads it
     placed = {(p.employee_id, p.day_idx, p.shift_id) for rows in by_employee.values() for p in rows}
     active = set(active_employee_ids)
-    blocked: Set[Tuple[int, int, int]] = set()
-    # must_work marks narrowed to the shifts the employee can fill, as the solver reads them
-    must_work: List[WeeklyConstraintInput] = []
     for c in weekly_constraints:
         emp_id, d, group = c.employee_id, c.day_idx, [s for s in c.shift_ids if s in timings]
         if not group:
             continue
         if c.type == ConstraintType.CANNOT_WORK:
-            blocked.update((emp_id, d, s) for s in group)
             for s in group:
                 if (emp_id, d, s) in placed:
                     violations.append(CheckIssue(
@@ -197,34 +197,24 @@ def check_schedule(
                     ))
         elif c.type == ConstraintType.MUST_WORK and emp_id in active:
             # Dropped by the engine when none of the group's shifts needs one of the employee's roles
-            eligible = tuple(s for s in group if is_eligible(demand, employee_positions, emp_id, d, s))
-            if not eligible:
+            if not any(is_eligible(demand, employee_positions, emp_id, d, s) for s in group):
                 continue
-            must_work.append(replace(c, shift_ids=eligible))
             if not any((emp_id, d, s) in placed for s in group):
                 violations.append(CheckIssue(
                     'must_work_missed', emp_id, day_idx=d, shift_ids=tuple(group),
                 ))
 
-    # Weekly minimum, lowered to the days the employee can work, as the engine does
+    # Weekly minimum, as requested: the engine lowers it only when the week can't meet it, so a
+    # shortfall is a warning, not a broken rule
     for emp_id in active:
         settings = employee_settings.get(emp_id)
         if settings is None or not employee_positions.get(emp_id):
             continue
-        emp_blocked = blocked
-        # The weekend limit_weekend_streak keeps the employee off, as the solver counts it
-        if (
-            weekend and weekend_streak_reached(employee_states.get(emp_id), rules)
-            and not weekend_must_work(emp_id, must_work, weekend)
-        ):
-            emp_blocked = blocked | {(emp_id, d, s) for d, s in weekend}
-        limit = min(
-            settings.min_shifts_per_week,
-            workable_days(demand, employee_positions, emp_id, shift_ids, emp_blocked, num_days),
-        )
+        limit = settings.min_shifts_per_week
         count = len(by_employee.get(emp_id, ()))
         if count < limit:
-            violations.append(CheckIssue('min_shifts', emp_id, count=count, limit=limit))
+            result.warnings.append(CheckIssue('min_shifts', emp_id, count=count, limit=limit))
 
     violations.sort(key=_sort_key)
+    result.warnings.sort(key=_sort_key)
     return result

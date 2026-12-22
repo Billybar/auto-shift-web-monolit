@@ -57,20 +57,18 @@ class ConstraintManager:
     Shifts are read by their hours only (see app/core/shift_timing.py), so a location can have
     any number of them, in any order.
 
-    With a freeze, frozen cards stay even when they break a hard rule, and new placements still
-    have to respect it around them. The lower bounds (weekly minimum, must_work) get slack
-    variables, so leaving every open cell empty is always a solution and the model stays feasible.
+    The weekly minimum always has slack, so it can never make the model infeasible; the solver
+    keeps the slack as low as possible (relaxation_cost). With a freeze, frozen cards stay even when
+    they break a hard rule, and new placements still have to respect it around them; must_work
+    marks then get slack too, so leaving every open cell empty is always a solution.
     """
 
     def __init__(
         self, model, shift_vars, employees, shifts, weights, num_days=7,
-        min_shift_caps: Optional[Dict[int, int]] = None, freeze: Optional[FreezeInput] = None,
-        rules: Optional[LocationRulesInput] = None,
+        freeze: Optional[FreezeInput] = None, rules: Optional[LocationRulesInput] = None,
     ):
         """
         :param shifts: ShiftDefinitions with valid hours (raises InvalidShiftHours otherwise)
-        :param min_shift_caps: employee_id -> the most shifts the employee can work this week;
-            the hard weekly minimum is lowered to it so it can't make the model infeasible.
         :param freeze: the frozen parts of the board; None when nothing is frozen
         :param rules: the location's hard rules; None means the defaults (the behaviour before them)
         """
@@ -80,13 +78,15 @@ class ConstraintManager:
         self.shifts = shifts
         self.weights = weights
         self.num_days = num_days
-        self.min_shift_caps = min_shift_caps or {}
         self.has_freeze = freeze is not None
         self.freeze = freeze or FreezeInput()
         self.rules = rules or LocationRulesInput()
         self.frozen_per_day = Counter((e, d) for e, d, _ in self.freeze.cards)
-        # What a run with a freeze falls short of; the solver keeps them as low as possible
+        # How far each weekly minimum is missed, and the same as ordered unit steps (step k = the
+        # k-th missed shift), which make each further unit of one employee cost more
         self.min_shifts_slack: Dict[int, object] = {}
+        self.min_shifts_steps: Dict[int, List[object]] = {}
+        # must_work marks a run with a freeze misses
         self.must_work_slack: List[Tuple[WeeklyConstraintInput, object]] = []
         # Employees allowed 2 shifts in one work day (set from their settings in apply_all_constraints)
         self.double_ok: Dict[int, DoubleShiftPreference] = {}
@@ -116,9 +116,18 @@ class ConstraintManager:
         self._add_hard_constraints(employee_settings, employee_states, weekly_constraints)
         return self._get_objective_terms(employee_settings, employee_states, weekly_constraints)
 
-    def total_slack(self):
-        """How far the weekly minimums and must_work marks are missed. Always 0 without a freeze."""
-        return sum(self.min_shifts_slack.values()) + sum(slack for _, slack in self.must_work_slack)
+    def relaxation_cost(self):
+        """
+        The cost of missing weekly minimums (and, with a freeze, must_work marks), to minimize before
+        anything else. Each missed unit costs M, more than all the spread terms together, so the
+        smallest total wins first; then the k-th missed shift of one employee adds k, so the most
+        even split of that total wins (two employees missing 1 each beat one missing 2).
+        A missed must_work weighs the same as one missed shift of a minimum.
+        """
+        spread_terms = [k * step for steps in self.min_shifts_steps.values() for k, step in enumerate(steps, 1)]
+        most_spread = sum(len(steps) * (len(steps) + 1) // 2 for steps in self.min_shifts_steps.values())
+        missed = sum(self.min_shifts_slack.values()) + sum(slack for _, slack in self.must_work_slack)
+        return (most_spread + 1) * missed + sum(spread_terms)
 
     def daily_limit(self, emp_id: int, d: int) -> int:
         """
@@ -233,15 +242,18 @@ class ConstraintManager:
                 self.model.Add(sum(all_emp_shifts) <= max(settings.max_shifts_per_week, frozen_count))
                 if emp.id in self.freeze.employee_ids:
                     continue  # The whole week is fixed, so there is no minimum to reach
+                # A flexible lower bound: missed only when the week can't give the employee more
+                # (relaxation_cost keeps the misses as few and as evenly spread as possible)
                 min_shifts = settings.min_shifts_per_week
-                if emp.id in self.min_shift_caps:
-                    min_shifts = min(min_shifts, self.min_shift_caps[emp.id])
-                if self.has_freeze and min_shifts > 0:
+                if min_shifts > 0:
                     slack = self.model.NewIntVar(0, min_shifts, f'min_shifts_slack_e{emp.id}')
+                    steps = [self.model.NewBoolVar(f'min_shifts_step_e{emp.id}_{k}') for k in range(1, min_shifts + 1)]
+                    self.model.Add(sum(steps) == slack)
+                    for earlier, later in zip(steps, steps[1:]):
+                        self.model.AddImplication(later, earlier)
                     self.min_shifts_slack[emp.id] = slack
+                    self.min_shifts_steps[emp.id] = steps
                     self.model.Add(sum(all_emp_shifts) + slack >= min_shifts)
-                else:
-                    self.model.Add(sum(all_emp_shifts) >= min_shifts)
 
         # 4. Enforce Specific Weekly Employee Constraints (Time-offs / Blocks).
         # A constraint covers a constraints-board row, which may stand for several shifts
@@ -401,10 +413,10 @@ class ConstraintManager:
                 all_emp_shifts = [self.shift_vars[(emp.id, d, s.id)] for d in range(self.num_days) for s in self.shifts]
                 total_worked = sum(all_emp_shifts)
 
-                # Wide enough for any frozen week, so the bound itself can't make the model infeasible
+                # Wide enough for any week (a frozen one, or one where the employee gets nothing), so
+                # the bound itself can't make the model infeasible
                 most_shifts = self._most_shifts(emp.id)
-                most_delta = most_shifts + abs(target) if self.has_freeze else most_shifts
-                delta = self.model.NewIntVar(0, most_delta, f'delta_target_e{emp.id}')
+                delta = self.model.NewIntVar(0, most_shifts + abs(target), f'delta_target_e{emp.id}')
                 self.model.Add(total_worked - target <= delta)
                 self.model.Add(target - total_worked <= delta)
                 objective_terms.append(delta * w['TARGET_SHIFTS'])

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.core.enums import ConstraintType
 from app.core.models import ShiftDemand, WeeklyConstraint
+from app.engine.solver import ShiftOptimizer
 from tests.factories import admin_user, default_position, login_as, make_employee, make_location, make_position, make_shift, scheduler_user, employee_user 
 
 
@@ -367,6 +368,44 @@ def test_auto_generate_returns_roles_and_unfilled_slots(client, db_session, role
     assert body["warnings"] == []
 
 
+def test_auto_generate_reports_a_lowered_minimum(client, db_session, role_site):
+    """The week has one shift for 'only_guard', whose minimum is 3: a schedule, with the minimum lowered to 1."""
+    location, supervisor, guard, morning, only_guard, both = role_site
+    only_guard.settings.min_shifts_per_week = 3
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id)
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] in ("OPTIMAL", "FEASIBLE")
+    assert body["warnings"] == [
+        {"code": "min_shifts_lowered", "employee_id": only_guard.id, "requested": 3, "applied": 1},
+    ]
+
+
+def test_auto_generate_says_when_the_cut_is_not_proven(client, db_session, role_site, monkeypatch):
+    location, supervisor, guard, morning, only_guard, both = role_site
+    only_guard.settings.min_shifts_per_week = 3
+    db_session.commit()
+    original = ShiftOptimizer.solve
+
+    def unproven(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        result.min_shifts_cut_proven = False
+        return result
+
+    monkeypatch.setattr(ShiftOptimizer, "solve", unproven)
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id)
+    app.dependency_overrides.clear()
+
+    assert [w["code"] for w in response.json()["warnings"]] == ["min_shifts_lowered", "min_shifts_cut_unproven"]
+
+
 def test_auto_generate_with_nobody_staffable_returns_error_code(client, db_session):
     location = make_location(db_session)
     make_position(db_session, location, "מאבטח")
@@ -641,7 +680,27 @@ def test_check_clean_board(client, db_session, role_site):
     app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert response.json() == {"violations": []}
+    assert response.json() == {"violations": [], "warnings": []}
+
+
+def test_check_reports_a_short_minimum_as_a_warning(client, db_session, role_site):
+    """One shift against a minimum of 3: a warning with the requested minimum, not a violation."""
+    location, supervisor, guard, morning, only_guard, both = role_site
+    only_guard.settings.min_shifts_per_week = 3
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = _check(client, location.id, [
+        {"employee_id": only_guard.id, "shift_id": morning.id, "date": str(SUNDAY), "position_id": guard.id},
+    ])
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["violations"] == []
+    assert body["warnings"] == [
+        {"code": "min_shifts", "employee_id": only_guard.id, "cells": [], "count": 1, "limit": 3},
+    ]
 
 
 def test_check_rejects_rows_outside_the_week(client, db_session, role_site):
