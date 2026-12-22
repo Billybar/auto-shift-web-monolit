@@ -4,11 +4,13 @@ import { Loader2, Plus, Send, Settings2, Trash2, X } from 'lucide-react';
 
 import type { AppError } from '@/api/errors';
 import Button from '@/components/ui/Button';
+import FormField from '@/components/ui/FormField';
 import IconButton from '@/components/ui/IconButton';
 import InlineAlert from '@/components/ui/InlineAlert';
 import { Select } from '@/components/ui/Input';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/Dialog';
 import { type YalamExport, useYalamExport } from '@/features/schedule/hooks/useYalamExport';
+import { unitKey, unitLabel } from '@/lib/yalamUnits';
 import type { Position, ShiftDefinition, YalamExportItem, YalamExportResult, YalamExportSkipReason, YalamPost } from '@/types';
 
 export interface ExportToYalamModalProps {
@@ -31,7 +33,7 @@ const SKIP_REASONS: Record<YalamExportSkipReason, string> = {
 };
 
 // Errors whose fix is in the Yalam connection of the constraints import
-const CONNECTION_CODES = new Set(['external_account_missing', 'external_unit_not_set', 'external_login_failed']);
+const CONNECTION_CODES = new Set(['external_account_missing', 'external_login_failed']);
 
 const formatDay = (date: string) =>
     new Date(`${date}T00:00:00`).toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric' });
@@ -52,12 +54,16 @@ const describeSkip = (item: YalamExportItem) =>
         .filter(Boolean)
         .join(' · ');
 
+/** A shift of an employee the unit doesn't have: on a location that spans several units, theirs is another. */
+const isOtherUnit = (item: YalamExportItem) => item.reason === 'not_in_yalam_unit';
+
 const describeWarning = (item: YalamExportItem) => describeItem(item, item.detail || undefined);
 
 /**
- * Exports the week's saved schedule to Yalam's draft: first which shift each Yalam post holds (shown
- * while none are saved, or on request), then a preview of what changes, then the export. Never removes
- * a shift from Yalam and never publishes there. Mount it only while open.
+ * Exports the week's saved schedule to Yalam's draft, in the Yalam unit picked at the top (saved on the
+ * site, shared with the constraints sync): first which shift each Yalam post holds (shown while none of
+ * the unit's posts has one, or on request), then a preview of what changes, then the export. Never
+ * removes a shift from Yalam and never publishes there. Mount it only while open.
  */
 export default function ExportToYalamModal({ locationId, weekStart, shifts, positions, onClose }: ExportToYalamModalProps) {
     const exporter = useYalamExport(locationId, weekStart);
@@ -93,10 +99,20 @@ export default function ExportToYalamModal({ locationId, weekStart, shifts, posi
                 </div>
 
                 <div className="p-6 space-y-5">
-                    {exporter.isLoadingLinks ? (
+                    {exporter.unitsLoadError ? (
+                        <ErrorAlert title="טעינת היחידות מ-Yalam נכשלה" error={exporter.unitsLoadError} onRetry={exporter.reloadUnits} />
+                    ) : (
+                        <UnitPicker exporter={exporter} disabled={isBusy || exporter.isReadingYalam} />
+                    )}
+
+                    {exporter.unitsLoadError ? null : exporter.isLoadingLinks || exporter.isLoadingUnits ? (
                         <Spinner label="טוען..." />
                     ) : exporter.linksLoadError ? (
                         <ErrorAlert title="טעינת שיוך העמדות נכשלה" error={exporter.linksLoadError} onRetry={exporter.reloadLinks} />
+                    ) : exporter.units.length === 0 ? (
+                        <InlineAlert variant="info" title="אין יחידות ב-Yalam">חשבון ה-Yalam המחובר לא רואה אף יחידה.</InlineAlert>
+                    ) : !exporter.selectedUnitKey ? (
+                        <InlineAlert variant="info" title="בחר יחידה">בחר את היחידה ב-Yalam שאליה לייצא את הסידור.</InlineAlert>
                     ) : exporter.result ? (
                         <ExportResultView result={exporter.result} onBack={exporter.backToPreview} onClose={onClose} />
                     ) : exporter.step === 'links' ? (
@@ -125,9 +141,29 @@ function ErrorAlert({ title, error, onRetry }: { title: string; error: AppError;
         <InlineAlert variant="error" title={title} action={onRetry && { label: 'נסה שוב', onClick: onRetry }}>
             {error.message}
             {error.code && CONNECTION_CODES.has(error.code) && (
-                <p className="mt-1">החיבור ל-Yalam והיחידה נקבעים בדף האילוצים: ייבוא אילוצים ← סנכרון מ-Yalam.</p>
+                <p className="mt-1">החיבור ל-Yalam נקבע בדף האילוצים: ייבוא אילוצים ← סנכרון מ-Yalam.</p>
             )}
         </InlineAlert>
+    );
+}
+
+/** The Yalam unit to export to. A site that spans several units exports to each in turn. */
+function UnitPicker({ exporter, disabled }: { exporter: YalamExport; disabled: boolean }) {
+    return (
+        <FormField label="יחידה ב-Yalam" htmlFor="yalam-export-unit" hint="היחידה נשמרת לאתר ומשותפת לייבוא האילוצים.">
+            <Select
+                id="yalam-export-unit"
+                value={exporter.selectedUnitKey}
+                onChange={(e) => exporter.chooseUnit(e.target.value)}
+                disabled={disabled || exporter.isLoadingUnits}
+                className="rounded-lg p-2.5"
+            >
+                <option value="" disabled>{exporter.isLoadingUnits ? 'טוען יחידות...' : 'בחר יחידה'}</option>
+                {exporter.units.map(unit => (
+                    <option key={unitKey(unit)} value={unitKey(unit)}>{unitLabel(unit, exporter.units)}</option>
+                ))}
+            </Select>
+        </FormField>
     );
 }
 
@@ -188,8 +224,8 @@ function LinksStep({ exporter, shifts, positions, onClose }: LinksStepProps) {
             )}
 
             <Footer>
-                <Button variant="secondary" onClick={exporter.hasSavedLinks ? exporter.backToPreview : onClose} disabled={busy}>
-                    {exporter.hasSavedLinks ? 'חזרה' : 'ביטול'}
+                <Button variant="secondary" onClick={exporter.hasUnitLinks ? exporter.backToPreview : onClose} disabled={busy}>
+                    {exporter.hasUnitLinks ? 'חזרה' : 'ביטול'}
                 </Button>
                 <Button type="submit" loading={busy} disabled={exporter.posts.length === 0}>
                     {busy ? 'שומר...' : 'שמירה והמשך'}
@@ -290,6 +326,8 @@ function PreviewStep({ exporter, onApply, onClose }: PreviewStepProps) {
     }
 
     const toSend = preview.added.length + preview.updated.length;
+    const skipped = preview.skipped.filter(item => !isOtherUnit(item));
+    const otherUnit = preview.skipped.filter(isOtherUnit);
 
     return (
         <div className="space-y-4">
@@ -304,12 +342,21 @@ function PreviewStep({ exporter, onApply, onClose }: PreviewStepProps) {
             <ItemList title="יתווספו ב-Yalam" items={preview.added.map(item => describeItem(item))} />
             <ItemList title="יעודכנו ב-Yalam" items={preview.updated.map(describeUpdate)} />
 
-            {preview.skipped.length > 0 && (
+            {skipped.length > 0 && (
                 <InlineAlert
                     variant="warning"
-                    title={`${preview.skipped.length} משמרות לא ייוצאו`}
-                    items={preview.skipped.map(describeSkip)}
+                    title={`${skipped.length} משמרות לא ייוצאו`}
+                    items={skipped.map(describeSkip)}
                 />
+            )}
+            {otherUnit.length > 0 && (
+                <InlineAlert
+                    variant="info"
+                    title={`${otherUnit.length} משמרות של עובדים שלא נמצאו ביחידה הזו`}
+                    items={otherUnit.map(describeSkip)}
+                >
+                    אם הם עובדים ביחידה אחרת של האתר, ייצא אותן כשהיחידה שלהם נבחרת. אחרת, בדוק את מזהה ה-Yalam בכרטיס העובד.
+                </InlineAlert>
             )}
             {preview.yalam_only.length > 0 && (
                 <InlineAlert

@@ -113,6 +113,26 @@ def test_posts_that_are_not_linked_are_ignored():
     assert not plan.yalam_only
 
 
+def test_links_of_another_yalam_unit_dont_disturb_the_plan():
+    # The location spans two Yalam units; this week is of the unit that holds MORNING_POST only
+    links = [LINK, PostLink(EVENING_POST, "other unit", 20, None)]
+    shifts = [_ours(), _ours(employee_id=2, code="B7", shift_id=20, start="14:45", end="23:00")]
+
+    plan = plan_export(shifts, links, CODES, [_cell()])
+
+    assert [c.shift.employee_id for c in plan.adds] == [1]
+    assert [(c.shift.employee_id, c.reason) for c in plan.skipped] == [(2, "not_in_yalam_unit")]
+    assert not plan.yalam_only
+
+
+def test_linked_post_count_counts_only_the_posts_of_the_unit():
+    links = [LINK, PostLink(MORNING_POST, "post 122222", 11, 100), PostLink(EVENING_POST, "other unit", 20, None)]
+    cells = [_cell(MORNING_POST), _cell(MORNING_POST, slot=1), _cell(OTHER_POST)]
+
+    assert schedule_export_service.linked_post_count(links, cells) == 1
+    assert schedule_export_service.linked_post_count([PostLink(EVENING_POST, "other unit", 20, None)], cells) == 0
+
+
 def test_suggest_shift_needs_exactly_one_shift_with_the_hours():
     shifts = [(1, "6:45", "15:00"), (2, "14:45", "23:00"), (3, "14:45", "23:00"), (4, "bad", "x")]
 
@@ -187,6 +207,8 @@ def test_preview_writes_nothing(db_session, yalam, setup):
         (setup["employees"][0].id, SUNDAY, MORNING_POST, "06:45", "15:00")
     ]
     assert not result.applied
+    # One linked post of the two Yalam lists
+    assert result.linked_posts == 1
     assert not yalam.requests_to("/UpdateShift") and not yalam.requests_to("/CheckExceptions")
 
 

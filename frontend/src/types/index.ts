@@ -635,6 +635,8 @@ export interface YalamExportResult {
     failed: YalamExportItem[];
     // Apply only: saved, but Yalam warned
     warnings: YalamExportItem[];
+    // How many of this unit's posts have a link: 0 while all the location's links are of another unit
+    linked_posts: number;
 }
 
 // Result of POST /api/constraints/import-html (constraints_import_service.process_external_constraints)

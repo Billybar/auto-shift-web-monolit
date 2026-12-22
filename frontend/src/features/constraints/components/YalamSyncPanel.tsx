@@ -5,7 +5,8 @@ import InlineAlert from '@/components/ui/InlineAlert';
 import Button from '@/components/ui/Button';
 import FormField from '@/components/ui/FormField';
 import { Input, Select } from '@/components/ui/Input';
-import { type YalamSync, unitKey, unitLabel } from '@/features/constraints/hooks/useYalamSync';
+import type { YalamSync } from '@/features/constraints/hooks/useYalamSync';
+import { unitKey, unitLabel } from '@/lib/yalamUnits';
 
 export interface YalamSyncPanelProps {
     sync: YalamSync;

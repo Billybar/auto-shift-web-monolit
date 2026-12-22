@@ -10,6 +10,7 @@ import { getConstraintGroups } from './constraintGroups';
 import { getConstraintSubmissionStatus, getDefaultConstraints, getEmployeeConstraints } from './constraints';
 import { getDemoStatus } from './demo';
 import { getEmployeesByLocation } from './employees';
+import { getYalamUnits } from './externalAccounts';
 import { getAllowedLocations, getDemandTemplate, getLocationRules } from './locations';
 import { getPositions } from './positions';
 import { getShiftDefinitions } from './shiftDefinitions';
@@ -25,6 +26,22 @@ export const allowedLocationsQuery = (user: Pick<User, 'email' | 'role'> | null)
     queryKey: [...allowedLocationsKey, user?.email ?? null, user?.role ?? null],
     queryFn: () => getAllowedLocations(user!.role),
     enabled: !!user,
+});
+
+/** Every listing of the Yalam units starts with this key; drop it when the saved Yalam login changes. */
+export const yalamUnitsKey = ['externalAccounts', 'yalam', 'units'] as const;
+
+// Listing the units signs in to Yalam and walks its customers and branches, which is slow and counts
+// against the per-user sign-in limit. A login's units rarely change, so the next opening reuses them.
+const YALAM_UNITS_FRESH_MS = 10 * 60_000;
+
+/** The Yalam units the saved login can see: the constraints sync and the schedule export pick from them. */
+export const yalamUnitsQuery = (enabled = true) => queryOptions({
+    queryKey: yalamUnitsKey,
+    queryFn: getYalamUnits,
+    enabled,
+    staleTime: YALAM_UNITS_FRESH_MS,
+    gcTime: YALAM_UNITS_FRESH_MS,
 });
 
 /** Whether this instance is the public demo. It never changes while the app runs. */

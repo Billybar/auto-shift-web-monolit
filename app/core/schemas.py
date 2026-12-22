@@ -883,6 +883,9 @@ class YalamExportResult(BaseModel):
     failed: List[YalamExportItem]
     # Apply only: saved, but Yalam warned (e.g. the employee has another shift that day)
     warnings: List[YalamExportItem]
+    # How many of this unit's posts (those with cells in the week) have a link. 0 while the location's
+    # links all belong to another Yalam unit: a location may span several, exported one at a time.
+    linked_posts: int
 
 # =======================
 # Authentication & Tokens

@@ -1,22 +1,37 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getYalamUnits } from '@/api/externalAccounts';
+import { setLocationYalamUnit } from '@/api/locations';
 import {
     applyYalamExport, getYalamPostLinks, getYalamPosts, previewYalamExport, saveYalamPostLinks,
 } from '@/api/yalamExport';
 import { notify } from '@/lib/notify';
+import { unitKey } from '@/lib/yalamUnits';
 import { apiError } from '@/test/apiErrors';
-import { testPosition, testShift } from '@/test/fixtures';
+import { testLocation, testPosition, testShift } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/renderWithProviders';
-import type { YalamExportItem, YalamExportResult, YalamPost, YalamPostLink } from '@/types';
+import type { LocationData, YalamExportItem, YalamExportResult, YalamPost, YalamPostLink, YalamUnitOption } from '@/types';
 import ExportToYalamModal from './ExportToYalamModal';
 
 vi.mock('@/api/yalamExport');
+vi.mock('@/api/externalAccounts');
+vi.mock('@/api/locations', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/locations')>()),
+    setLocationYalamUnit: vi.fn(),
+}));
 
 const LOCATION = 5;
 const WEEK = '2026-12-13';
 const MORNING = testShift(1, { name: 'בוקר', location_id: LOCATION });
 const EVENING = testShift(2, { name: 'ערב', start_time: '15:00', end_time: '23:00', location_id: LOCATION });
+// The site spans two Yalam units; unit A is saved on it
+const unit = (compId: number, compName: string): YalamUnitOption => ({
+    customer_id: 1021, branch_id: 1276, comp_id: compId, customer_name: 'לקוח', branch_name: 'סניף', comp_name: compName,
+});
+const UNIT_A = unit(18496, 'יחידה א');
+const UNIT_B = unit(18497, 'יחידה ב');
+const SITE = testLocation(LOCATION, { yalam_customer_id: 1021, yalam_branch_id: 1276, yalam_comp_id: UNIT_A.comp_id });
 const GUARD = testPosition(7, { name: 'מאבטח', location_id: LOCATION });
 const OLD_ROLE = testPosition(8, { name: 'תפקיד ישן', location_id: LOCATION, is_active: false });
 
@@ -65,6 +80,7 @@ const result = (overrides: Partial<YalamExportResult> = {}): YalamExportResult =
     yalam_only: [],
     failed: [],
     warnings: [],
+    linked_posts: 1,
     ...overrides,
 });
 
@@ -76,7 +92,7 @@ const PREVIEW = result({
     yalam_only: [item('משה', { employee_id: null, shift_id: null })],
 });
 
-const renderModal = () => {
+const renderModal = (location: LocationData = SITE) => {
     const onClose = vi.fn();
     const rendered = renderWithProviders(
         <ExportToYalamModal
@@ -86,15 +102,20 @@ const renderModal = () => {
             positions={[GUARD, OLD_ROLE]}
             onClose={onClose}
         />,
+        { locations: [location] },
     );
     return { ...rendered, onClose };
 };
+
+const unitSelect = () => screen.getByRole('combobox', { name: 'יחידה ב-Yalam' });
 
 const shiftSelects = (postName: string) => screen.getAllByRole('combobox', { name: `משמרת לעמדה ${postName}` });
 const roleSelects = (postName: string) => screen.getAllByRole('combobox', { name: `תפקיד לעמדה ${postName}` });
 
 describe('ExportToYalamModal', () => {
     beforeEach(() => {
+        vi.mocked(getYalamUnits).mockResolvedValue([UNIT_A, UNIT_B]);
+        vi.mocked(setLocationYalamUnit).mockResolvedValue(SITE);
         vi.mocked(getYalamPostLinks).mockResolvedValue([GUARD_LINK]);
         vi.mocked(getYalamPosts).mockResolvedValue([GUARD_POST, PATROL_POST]);
         vi.mocked(saveYalamPostLinks).mockImplementation(async (_location, links) => links);
@@ -213,6 +234,9 @@ describe('ExportToYalamModal', () => {
             expect(screen.getByText('יעודכנו: 1')).toBeInTheDocument();
             expect(screen.getByText('ללא שינוי: 1')).toBeInTheDocument();
             expect(getYalamPosts).not.toHaveBeenCalled();
+            // The site's saved unit, as it is
+            expect(unitSelect()).toHaveValue(unitKey(UNIT_A));
+            expect(setLocationYalamUnit).not.toHaveBeenCalled();
 
             const added = screen.getByRole('region', { name: 'יתווספו ב-Yalam' });
             expect(added).toHaveTextContent(/דנה · .+ · מאבטח 1 בוקר · 07:00–15:00/);
@@ -352,6 +376,78 @@ describe('ExportToYalamModal', () => {
             await user.click(screen.getByRole('button', { name: 'עריכת שיוך עמדות' }));
 
             expect(await screen.findByText('מאבטח 1 בוקר')).toBeInTheDocument();
+        });
+    });
+
+    describe('the Yalam unit', () => {
+        const B_POST = post(5001, 'מאבטח יחידה ב', { suggested_shift_id: MORNING.id });
+
+        it('saves a new pick on the site before reading Yalam, and opens the links while none of its posts has one', async () => {
+            const { user } = renderModal();
+            await screen.findByText('יתווספו: 1');
+            vi.mocked(previewYalamExport).mockResolvedValue(result({ linked_posts: 0 }));
+            vi.mocked(getYalamPosts).mockResolvedValue([B_POST]);
+
+            await user.selectOptions(unitSelect(), unitKey(UNIT_B));
+
+            // Unit A's link doesn't count: the unit's post gets its suggestion, and cancel closes
+            expect(await screen.findByText('מאבטח יחידה ב')).toBeInTheDocument();
+            expect(shiftSelects(B_POST.name)[0]).toHaveValue(String(MORNING.id));
+            expect(screen.getByRole('button', { name: 'ביטול' })).toBeInTheDocument();
+            expect(setLocationYalamUnit).toHaveBeenCalledWith(LOCATION, UNIT_B);
+            const saved = vi.mocked(setLocationYalamUnit).mock.invocationCallOrder[0];
+            expect(saved).toBeLessThan(vi.mocked(previewYalamExport).mock.invocationCallOrder[1]);
+
+            vi.mocked(previewYalamExport).mockResolvedValue(PREVIEW);
+            await user.click(screen.getByRole('button', { name: 'שמירה והמשך' }));
+
+            // Unit A's links are kept beside the new one
+            await waitFor(() => expect(saveYalamPostLinks).toHaveBeenCalledWith(LOCATION, [
+                GUARD_LINK,
+                link(B_POST.site_id, B_POST.name, MORNING.id),
+            ]));
+            expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
+        });
+
+        it("waits for a pick when the site has none and the login sees several", async () => {
+            renderModal(testLocation(LOCATION));
+
+            expect(await screen.findByText('בחר את היחידה ב-Yalam שאליה לייצא את הסידור.')).toBeInTheDocument();
+            expect(unitSelect()).toHaveValue('');
+            expect(previewYalamExport).not.toHaveBeenCalled();
+        });
+
+        it('takes the only unit there is, saving it on the site first', async () => {
+            vi.mocked(getYalamUnits).mockResolvedValue([UNIT_B]);
+            renderModal(testLocation(LOCATION));
+
+            expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
+            expect(unitSelect()).toHaveValue(unitKey(UNIT_B));
+            expect(setLocationYalamUnit).toHaveBeenCalledWith(LOCATION, UNIT_B);
+        });
+
+        it('lists apart the shifts of employees the unit lacks', async () => {
+            vi.mocked(previewYalamExport).mockResolvedValue(result({
+                added: [item('דנה')],
+                skipped: [item('נועה', { reason: 'not_in_yalam_unit' }), item('רון', { reason: 'no_yalam_code' })],
+            }));
+            renderModal();
+
+            expect(await screen.findByText('1 משמרות של עובדים שלא נמצאו ביחידה הזו')).toBeInTheDocument();
+            expect(screen.getByText('1 משמרות של עובדים שלא נמצאו ביחידה הזו').closest('[role="status"]')).toHaveTextContent('נועה');
+            expect(screen.getByText('1 משמרות לא ייוצאו').closest('[role="alert"]')).not.toHaveTextContent('נועה');
+        });
+
+        it('shows a failed listing of the units, and retries it', async () => {
+            vi.mocked(getYalamUnits).mockRejectedValueOnce(apiError(409, 'external_account_missing'));
+            const { user } = renderModal();
+
+            expect(await screen.findByText('טעינת היחידות מ-Yalam נכשלה')).toBeInTheDocument();
+            expect(screen.getByText(/ייבוא אילוצים ← סנכרון מ-Yalam/)).toBeInTheDocument();
+            expect(previewYalamExport).not.toHaveBeenCalled();
+            await user.click(screen.getByRole('button', { name: 'נסה שוב' }));
+
+            expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
         });
     });
 

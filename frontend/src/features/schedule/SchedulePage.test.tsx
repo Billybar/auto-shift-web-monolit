@@ -10,7 +10,10 @@ import { getYalamPostLinks, previewYalamExport } from '@/api/yalamExport';
 import { getConstraintSubmissionStatus, getDefaultConstraints, getEmployeeConstraints } from '@/api/constraints';
 import { getEmployeesByLocation } from '@/api/employees';
 import { logError } from '@/api/errors';
-import { getLocationRules, getLocationWeights, updateLocationRules, updateLocationWeights } from '@/api/locations';
+import { getYalamUnits } from '@/api/externalAccounts';
+import {
+    getLocationRules, getLocationWeights, setLocationYalamUnit, updateLocationRules, updateLocationWeights,
+} from '@/api/locations';
 import { getPositions } from '@/api/positions';
 import { getScheduleCopies, loadScheduleCopy } from '@/api/scheduleCopies';
 import { getShiftDefinitions, getWeeklyDemand, updateShiftDefinition } from '@/api/shiftDefinitions';
@@ -52,6 +55,7 @@ vi.mock('@/api/locations', async (importOriginal) => ({
     updateLocationWeights: vi.fn(),
     getLocationRules: vi.fn(),
     updateLocationRules: vi.fn(),
+    setLocationYalamUnit: vi.fn(),
 }));
 vi.mock('@/api/constraints', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/constraints')>()),
@@ -61,6 +65,7 @@ vi.mock('@/api/constraints', async (importOriginal) => ({
     getDefaultConstraints: vi.fn(),
 }));
 vi.mock('@/api/yalamExport');
+vi.mock('@/api/externalAccounts');
 vi.mock('@/api/scheduleCopies');
 vi.mock('@/api/demo', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/demo')>()),
@@ -134,8 +139,12 @@ describe('SchedulePage', () => {
         vi.mocked(getDemoStatus).mockResolvedValue({ enabled: false, sandbox_ttl_hours: 0 });
         vi.mocked(getScheduleCopies).mockResolvedValue([]);
         vi.mocked(getYalamPostLinks).mockResolvedValue([]);
+        vi.mocked(getYalamUnits).mockResolvedValue([{
+            customer_id: 1, branch_id: 2, comp_id: 3, customer_name: 'לקוח', branch_name: 'סניף', comp_name: 'יחידה',
+        }]);
+        vi.mocked(setLocationYalamUnit).mockResolvedValue(testLocation(LOCATION));
         vi.mocked(previewYalamExport).mockResolvedValue({
-            start_of_week: '', applied: false, added: [], updated: [], unchanged: [], skipped: [], yalam_only: [], failed: [], warnings: [],
+            start_of_week: '', applied: false, added: [], updated: [], unchanged: [], skipped: [], yalam_only: [], failed: [], warnings: [], linked_posts: 1,
         });
         vi.mocked(setSchedulePublication).mockImplementation(async (locationId, week, isPublished) => ({
             location_id: locationId, week_start_date: week, is_published: isPublished,

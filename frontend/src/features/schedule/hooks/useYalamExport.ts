@@ -1,17 +1,25 @@
 // src/features/schedule/hooks/useYalamExport.ts
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { logError, toAppError } from '@/api/errors';
+import { setLocationYalamUnit } from '@/api/locations';
+import { allowedLocationsKey, yalamUnitsQuery } from '@/api/queries';
 import {
     applyYalamExport, getYalamPostLinks, getYalamPosts, previewYalamExport, saveYalamPostLinks,
 } from '@/api/yalamExport';
+import { useAppLocation } from '@/context/useAppLocation';
 import { notify } from '@/lib/notify';
-import type { YalamExportResult, YalamPost, YalamPostLink } from '@/types';
+import { savedUnitOf, selectedUnitKeyOf, unitKey } from '@/lib/yalamUnits';
+import type { YalamExportResult, YalamPost, YalamPostLink, YalamUnitOption } from '@/types';
 
 export const yalamLinksKey = (locationId: number) => ['yalamExport', 'links', locationId] as const;
-const yalamPostsKey = (locationId: number, startOfWeek: string) => ['yalamExport', 'posts', locationId, startOfWeek] as const;
-const yalamPreviewKey = (locationId: number, startOfWeek: string) => ['yalamExport', 'preview', locationId, startOfWeek] as const;
+// Keyed by the Yalam unit too: a location may span several, and each has its own posts and week
+const yalamPostsKey = (locationId: number, startOfWeek: string, unit: string) =>
+    ['yalamExport', 'posts', locationId, startOfWeek, unit] as const;
+const yalamPreviewsKey = (locationId: number, startOfWeek: string) => ['yalamExport', 'preview', locationId, startOfWeek] as const;
+const yalamPreviewKey = (locationId: number, startOfWeek: string, unit: string) =>
+    [...yalamPreviewsKey(locationId, startOfWeek), unit] as const;
 
 // Every call reads Yalam and may sign in to it, which counts against the per-user limit: no automatic retry
 // and no refetch on focus. A preview must show Yalam's state now, so it is never kept after the dialog.
@@ -28,17 +36,19 @@ export type ExportStep = 'links' | 'preview';
 
 const NO_LINKS: YalamPostLink[] = [];
 const NO_POSTS: YalamPost[] = [];
+const NO_UNITS: YalamUnitOption[] = [];
 
 /**
- * The post's saved links, else one entry: the suggested shift while the location has no links at all.
- * Once it has some, a post without one was left out ("לא לייצא", which saves no row), so a suggestion
- * would undo that choice, and the next save would link the post again.
+ * The post's saved links, else one entry: the suggested shift while no post of the unit has a link
+ * (`suggest`). Once one has, a post without one was left out ("לא לייצא", which saves no row), so a
+ * suggestion would undo that choice, and the next save would link the post again. Links of the
+ * location's other Yalam units don't count.
  */
-const savedEntriesOf = (post: YalamPost, links: YalamPostLink[]): LinkEntry[] => {
+const savedEntriesOf = (post: YalamPost, links: YalamPostLink[], suggest: boolean): LinkEntry[] => {
     const saved = links.filter(link => link.yalam_site_id === post.site_id);
     return saved.length > 0
         ? saved.map(link => ({ shiftId: link.shift_id, positionId: link.position_id ?? '' }))
-        : [{ shiftId: links.length === 0 ? post.suggested_shift_id ?? '' : '', positionId: '' }];
+        : [{ shiftId: suggest ? post.suggested_shift_id ?? '' : '', positionId: '' }];
 };
 
 /** An apply that needs no explanation: nothing failed, nothing was saved with a warning or found absent. */
@@ -46,33 +56,83 @@ export const isCleanExport = (result: YalamExportResult): boolean =>
     result.failed.length === 0 && result.warnings.length === 0 && result.skipped.every(item => item.reason !== 'absent');
 
 /**
- * The export of a week's saved schedule to Yalam, in two steps:
- * 1. links: which of the location's shifts each Yalam post holds. Shown first while none are saved,
- *    or when the user asks to edit them. The posts come from Yalam's week.
+ * The export of a week's saved schedule to Yalam, to the Yalam unit picked first. The unit is saved on
+ * the location and shared with the constraints sync; a location that spans several units exports to
+ * each in turn. Then two steps:
+ * 1. links: which of the location's shifts each Yalam post holds. Shown first while none of the unit's
+ *    posts has one, or when the user asks to edit them. The posts come from Yalam's week.
  * 2. preview: what the export would add and change, then apply.
  * Mount it once per opening of the dialog: it starts from the saved links.
  */
 export function useYalamExport(locationId: number, startOfWeek: string) {
     const queryClient = useQueryClient();
+    const { availableLocations } = useAppLocation();
+
+    // --- The Yalam unit ---
+    // Listed before any other Yalam call, so the dialog signs in once (the server reuses the session)
+    const unitsQuery = useQuery(yalamUnitsQuery());
+    const units = unitsQuery.data ?? NO_UNITS;
+    const savedUnit = savedUnitOf(availableLocations.find(loc => loc.id === locationId));
+    const savedKey = savedUnit ? unitKey(savedUnit) : '';
+    const [chosenUnitKey, setChosenUnitKey] = useState('');
+    const selectedUnitKey = selectedUnitKeyOf(chosenUnitKey, savedKey, units);
+    const unitReady = unitsQuery.isSuccess && selectedUnitKey !== '';
+    // The unit this dialog last saved on the location ('' after a failed save: unknown), ahead of the
+    // location list, which is read again after each save
+    const savedHere = useRef<string | null>(null);
+
+    /**
+     * Saves the picked unit on the location before a call that reads it from there. Inside the posts and
+     * preview fetchers, whose keys hold the unit: a new pick fetches them again, and saves it first.
+     */
+    const withUnit = async <T>(unit: string, read: () => Promise<T>): Promise<T> => {
+        const option = units.find(u => unitKey(u) === unit);
+        if (option && unit !== (savedHere.current ?? savedKey)) {
+            savedHere.current = unit;
+            try {
+                await setLocationYalamUnit(locationId, option);
+            } catch (error) {
+                savedHere.current = '';
+                throw error;
+            }
+            void queryClient.invalidateQueries({ queryKey: allowedLocationsKey });
+        }
+        return read();
+    };
 
     // --- The links ---
     const linksQuery = useQuery({ queryKey: yalamLinksKey(locationId), queryFn: () => getYalamPostLinks(locationId) });
     const links = linksQuery.data ?? NO_LINKS;
-    // null: decided by the saved links (none yet → the links step)
+    // null: decided by the saved links (none of the unit's posts linked → the links step)
     const [chosenStep, setChosenStep] = useState<ExportStep | null>(null);
-    const step: ExportStep | null = !linksQuery.isSuccess ? null : chosenStep ?? (links.length > 0 ? 'preview' : 'links');
+
+    const previewQuery = useQuery({
+        queryKey: yalamPreviewKey(locationId, startOfWeek, selectedUnitKey),
+        queryFn: () => withUnit(selectedUnitKey, () => previewYalamExport(locationId, startOfWeek)),
+        enabled: unitReady && linksQuery.isSuccess && links.length > 0 && chosenStep !== 'links',
+        // Read again only when it can have changed: the links were saved (dropped then), after an export
+        // (backToPreview) or on retry. Gone with the dialog, so the next opening reads Yalam's state now.
+        staleTime: Infinity,
+        gcTime: 0,
+        ...YALAM_CALL,
+    });
+    const linkedPosts = previewQuery.data?.linked_posts;
+    const step: ExportStep | null = !linksQuery.isSuccess ? null
+        : chosenStep ?? (links.length === 0 || linkedPosts === 0 ? 'links' : 'preview');
 
     const postsQuery = useQuery({
-        queryKey: yalamPostsKey(locationId, startOfWeek),
-        queryFn: () => getYalamPosts(locationId, startOfWeek),
-        enabled: step === 'links',
+        queryKey: yalamPostsKey(locationId, startOfWeek, selectedUnitKey),
+        queryFn: () => withUnit(selectedUnitKey, () => getYalamPosts(locationId, startOfWeek)),
+        enabled: unitReady && step === 'links',
         staleTime: POSTS_FRESH_MS,
         ...YALAM_CALL,
     });
     const posts = postsQuery.data ?? NO_POSTS;
+    // Whether any post of the unit has a saved link (the others may be of the location's other units)
+    const hasUnitLinks = posts.some(post => links.some(link => link.yalam_site_id === post.site_id));
     // The user's changes, by post; a post with none shows its saved links
     const [edits, setEdits] = useState<Record<number, LinkEntry[]>>({});
-    const entriesOf = (post: YalamPost): LinkEntry[] => edits[post.site_id] ?? savedEntriesOf(post, links);
+    const entriesOf = (post: YalamPost): LinkEntry[] => edits[post.site_id] ?? savedEntriesOf(post, links, !hasUnitLinks);
     const setEntries = (post: YalamPost, entries: LinkEntry[]) => setEdits(prev => ({ ...prev, [post.site_id]: entries }));
 
     const setEntry = (post: YalamPost, index: number, change: Partial<LinkEntry>) =>
@@ -106,24 +166,13 @@ export function useYalamExport(locationId: number, startOfWeek: string) {
             queryClient.setQueryData(yalamLinksKey(locationId), saved);
             setEdits({});
             // The preview depends on the links
-            queryClient.removeQueries({ queryKey: yalamPreviewKey(locationId, startOfWeek) });
+            queryClient.removeQueries({ queryKey: yalamPreviewsKey(locationId, startOfWeek) });
             setChosenStep('preview');
         },
         onError: (error) => logError('Failed to save the Yalam post links:', error),
     });
 
-    // --- The preview and the export ---
-    const previewQuery = useQuery({
-        queryKey: yalamPreviewKey(locationId, startOfWeek),
-        queryFn: () => previewYalamExport(locationId, startOfWeek),
-        enabled: step === 'preview',
-        // Read again only when it can have changed: the links were saved (dropped then), after an export
-        // (backToPreview) or on retry. Gone with the dialog, so the next opening reads Yalam's state now.
-        staleTime: Infinity,
-        gcTime: 0,
-        ...YALAM_CALL,
-    });
-
+    // --- The export ---
     const applyMutation = useMutation({
         mutationFn: () => applyYalamExport(locationId, startOfWeek),
         // The preview it ran from is out of date now. It isn't dropped here: the query is still mounted, so
@@ -157,6 +206,16 @@ export function useYalamExport(locationId: number, startOfWeek: string) {
         }
     };
 
+    /** Picks the Yalam unit to export to. Saved on the location by the next posts or preview call. */
+    const chooseUnit = (key: string) => {
+        if (key === selectedUnitKey) return;
+        applyMutation.reset();
+        saveLinksMutation.reset();
+        setEdits({});
+        setChosenStep(null);
+        setChosenUnitKey(key);
+    };
+
     const editLinks = () => {
         saveLinksMutation.reset();
         setEdits({});
@@ -175,11 +234,20 @@ export function useYalamExport(locationId: number, startOfWeek: string) {
 
     return {
         step,
+        // The Yalam unit
+        units,
+        isLoadingUnits: unitsQuery.isLoading,
+        unitsLoadError: unitsQuery.isError ? toAppError(unitsQuery.error) : null,
+        reloadUnits: () => void unitsQuery.refetch(),
+        selectedUnitKey,
+        chooseUnit,
+        // A Yalam read is under way (for the picked unit, which it saved first)
+        isReadingYalam: postsQuery.isFetching || previewQuery.isFetching,
         // The saved links
         isLoadingLinks: linksQuery.isLoading,
         linksLoadError: linksQuery.isError ? toAppError(linksQuery.error) : null,
         reloadLinks: () => void linksQuery.refetch(),
-        hasSavedLinks: links.length > 0,
+        hasUnitLinks,
         // The links editor
         posts,
         isLoadingPosts: postsQuery.isFetching && !postsQuery.data,

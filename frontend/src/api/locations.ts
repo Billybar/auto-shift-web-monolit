@@ -66,7 +66,7 @@ export const updateDemandTemplate = async (locationId: number, cells: DemandTemp
     return response.data;
 };
 
-/** Sets the Yalam unit whose constraints the location's sync imports. */
+/** Sets the location's Yalam unit: the one its constraints sync imports and its schedule export writes to. */
 export const setLocationYalamUnit = async (locationId: number, unit: YalamUnit): Promise<LocationData> => {
     const response = await apiClient.put<LocationData>(`/api/locations/${locationId}/yalam-unit`, unit);
     return response.data;

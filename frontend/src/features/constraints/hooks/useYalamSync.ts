@@ -4,39 +4,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { syncConstraintsFromSource } from '@/api/constraints';
 import { logError, toAppError } from '@/api/errors';
-import { deleteExternalAccount, getExternalAccounts, getYalamUnits, saveExternalAccount } from '@/api/externalAccounts';
+import { deleteExternalAccount, getExternalAccounts, saveExternalAccount } from '@/api/externalAccounts';
 import { setLocationYalamUnit } from '@/api/locations';
-import { allowedLocationsKey } from '@/api/queries';
+import { allowedLocationsKey, yalamUnitsKey, yalamUnitsQuery } from '@/api/queries';
 import { useAppLocation } from '@/context/useAppLocation';
 import { useConfirm } from '@/context/confirmContext';
 import { upcomingSunday } from '@/lib/dates';
 import { notify } from '@/lib/notify';
-import type { ExternalAccount, ImportConstraintsResult, LocationData, YalamUnit, YalamUnitOption } from '@/types';
+import { savedUnitOf, selectedUnitKeyOf, unitKey } from '@/lib/yalamUnits';
+import type { ExternalAccount, ImportConstraintsResult, YalamUnitOption } from '@/types';
 import { invalidateConstraintViews } from './constraintCaches';
 import { isCleanImport } from './useImportConstraints';
 
 export const externalAccountsKey = ['externalAccounts'] as const;
-export const yalamUnitsKey = ['externalAccounts', 'yalam', 'units'] as const;
-
-/** A unit's ids as one string, for a <select> value. */
-export const unitKey = (unit: YalamUnit): string => `${unit.customer_id}:${unit.branch_id}:${unit.comp_id}`;
-
-/** How a unit reads in the picker: the company, after its customer and branch when the login sees several. */
-export const unitLabel = (unit: YalamUnitOption, units: YalamUnitOption[]): string => {
-    const severalParents = new Set(units.map(u => `${u.customer_id}:${u.branch_id}`)).size > 1;
-    return severalParents ? `${unit.customer_name} / ${unit.branch_name} / ${unit.comp_name}` : unit.comp_name;
-};
-
-const savedUnitOf = (location?: LocationData): YalamUnit | null =>
-    location?.yalam_customer_id && location.yalam_branch_id && location.yalam_comp_id
-        ? { customer_id: location.yalam_customer_id, branch_id: location.yalam_branch_id, comp_id: location.yalam_comp_id }
-        : null;
 
 const NO_UNITS: YalamUnitOption[] = [];
-
-// Listing the units signs in to Yalam and walks its customers and branches, which is slow and counts
-// against the per-user sign-in limit. A login's units rarely change, so reopening the modal reuses them.
-const UNITS_FRESH_MS = 10 * 60_000;
 
 /**
  * The constraints sync from Yalam, with no exported file:
@@ -62,19 +44,11 @@ export function useYalamSync(locationId: number, active = true) {
     const [password, setPassword] = useState('');
 
     // --- The unit and the week ---
-    const unitsQuery = useQuery({
-        queryKey: yalamUnitsKey,
-        queryFn: getYalamUnits,
-        enabled: active && !!account && !isReplacingAccount,
-        staleTime: UNITS_FRESH_MS,
-        gcTime: UNITS_FRESH_MS,
-    });
+    const unitsQuery = useQuery(yalamUnitsQuery(active && !!account && !isReplacingAccount));
     const units = unitsQuery.data ?? NO_UNITS;
     const [chosenUnitKey, setUnitKey] = useState('');
     const savedKey = savedUnit ? unitKey(savedUnit) : '';
-    // The pick, else the location's saved unit, else the only one there is
-    const selectedUnitKey = chosenUnitKey
-        || (units.some(u => unitKey(u) === savedKey) ? savedKey : units.length === 1 ? unitKey(units[0]) : '');
+    const selectedUnitKey = selectedUnitKeyOf(chosenUnitKey, savedKey, units);
     const [weekStart, setWeekStart] = useState<string>(() => upcomingSunday());
     const [validationError, setValidationError] = useState<string | null>(null);
     // A failed disconnect, shown in the panel (the dialog stays open)

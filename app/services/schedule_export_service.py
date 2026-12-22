@@ -160,6 +160,14 @@ def plan_export(
     return plan
 
 
+def linked_post_count(links: Iterable[PostLink], cells: Iterable[YalamWeekCell]) -> int:
+    """
+    How many posts of the unit's week have a link. A location may span several Yalam units, and its
+    links of the other units don't count.
+    """
+    return len({link.site_id for link in links} & {cell.site_id for cell in cells})
+
+
 def suggest_shift(post_hours: Tuple[str, str], shift_hours: Iterable[Tuple[int, str, str]]) -> Optional[int]:
     """
     The one shift (id, start_time, end_time) with exactly the post's standard hours, or None when none
@@ -370,6 +378,7 @@ def export_week(
     # Our employee behind a Yalam-only shift, when we know them
     ours_by_uniq = {code_to_uniq[s.yalam_code]: s for s in shifts if s.yalam_code in code_to_uniq}
     return schemas.YalamExportResult(
+        linked_posts=linked_post_count(links, cells),
         start_of_week=start_of_week,
         applied=apply,
         added=[_item(c) for c in plan.adds],
