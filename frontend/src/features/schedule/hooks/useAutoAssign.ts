@@ -16,6 +16,8 @@ export interface EngineIssue {
     title: string;
     message?: string;
     items?: string[];
+    // A long list kept folded under an arrow (the empty slots)
+    details?: { label: string; items: string[] };
 }
 
 // The engine's notes, by how much they need the scheduler's attention
@@ -23,7 +25,9 @@ export interface EngineResultLines {
     // The schedule bends a rule or a request: rules broken for "must work" marks, slots staffed above
     // their demand, marks missed because of a freeze, lowered weekly minimums (and a cut not proven smallest)
     breaks: string[];
-    // Empty slots and the inputs the engine set aside
+    // One line per empty slot, by role and day
+    gaps: string[];
+    // The inputs the engine set aside
     notes: string[];
 }
 
@@ -35,9 +39,10 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
     const { shiftName, positionName, employeeName } = names;
 
     const breaks = response.rule_breaks.map(issue => describeViolation(issue, names));
-    const notes = response.unfilled_slots.map(slot =>
+    const gaps = response.unfilled_slots.map(slot =>
         `${formatDayLabel(slot.date)} · ${shiftName(slot.shift_id)} · ${positionName(slot.position_id)}: חסרים ${slot.missing}`
     );
+    const notes: string[] = [];
     for (const warning of response.warnings) {
         switch (warning.code) {
             case 'employee_skipped_no_positions':
@@ -60,7 +65,7 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
                 break;
         }
     }
-    return { breaks, notes };
+    return { breaks, gaps, notes };
 };
 
 // One stable empty list, so a render without alerts hands out the same value
@@ -136,19 +141,24 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
 
             // Total penalties; lower is better
             const score = `ציון קנסות: ${response.penalty_score ?? '—'} (נמוך יותר = טוב יותר). השיבוץ עדיין לא נשמר.`;
-            const { breaks, notes } = describeEngineResult(response, names, !!freeze);
-            if (breaks.length > 0 || notes.length > 0) {
+            const { breaks, gaps, notes } = describeEngineResult(response, names, !!freeze);
+            if (breaks.length > 0 || gaps.length > 0 || notes.length > 0) {
                 // Partial success the user must read: stays above the grid. The score goes on the first alert
                 const shownIssues: EngineIssue[] = [];
                 if (breaks.length > 0) {
                     shownIssues.push({ variant: 'error', title: 'השיבוץ כולל חריגות מהכללים או מהבקשות', message: score, items: breaks });
                 }
-                if (notes.length > 0) {
+                if (gaps.length > 0 || notes.length > 0) {
+                    // The title counts the empty slots; their list stays folded until asked for
+                    const missing = response.unfilled_slots.reduce((sum, slot) => sum + slot.missing, 0);
                     shownIssues.push({
                         variant: 'warning',
-                        title: response.unfilled_slots.length > 0 ? 'השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות' : 'השיבוץ הושלם עם הערות',
+                        title: missing === 0 ? 'השיבוץ הושלם עם הערות'
+                            : missing === 1 ? 'השיבוץ הושלם, אבל נשארה עמדה אחת ריקה'
+                                : `השיבוץ הושלם, אבל נשארו ${missing} עמדות ריקות`,
                         ...(breaks.length > 0 ? {} : { message: score }),
-                        items: notes,
+                        ...(notes.length > 0 ? { items: notes } : {}),
+                        ...(gaps.length > 0 ? { details: { label: 'פירוט העמדות הריקות', items: gaps } } : {}),
                     });
                 }
                 setIssues(shownIssues);

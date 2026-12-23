@@ -1,6 +1,6 @@
 // src/components/ui/InlineAlert.tsx
-import type { ReactNode } from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X, type LucideIcon } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Info, X, type LucideIcon } from 'lucide-react';
 
 export type AlertVariant = 'error' | 'warning' | 'info' | 'success';
 
@@ -17,6 +17,8 @@ export interface InlineAlertProps {
     children?: ReactNode;
     // Rendered as a bulleted list under the text (e.g. unlinked employee IDs)
     items?: string[];
+    // A bulleted list folded under an arrow button named `label`, for a list too long to show up front
+    details?: { label: string; items: string[] };
     // e.g. { label: 'נסה שוב', onClick: reload }
     action?: { label: string; onClick: () => void };
     onDismiss?: () => void;
@@ -27,8 +29,12 @@ export interface InlineAlertProps {
  * A message that belongs to a specific form, dialog or screen region, and stays until it's resolved.
  * Transient feedback goes through `notify` (toasts) instead; decisions go through `useConfirm`.
  */
-export default function InlineAlert({ variant, title, children, items, action, onDismiss, className = '' }: InlineAlertProps) {
+export default function InlineAlert({ variant, title, children, items, details, action, onDismiss, className = '' }: InlineAlertProps) {
     const { box, icon: Icon } = VARIANT_STYLES[variant];
+    const [detailsOpen, setDetailsOpen] = useState(false);
+    const detailsId = useId();
+    // The arrow points to the text (left, in RTL) while folded, and down once open
+    const DetailsIcon = detailsOpen ? ChevronDown : ChevronLeft;
     // Errors and warnings are announced right away; info and success wait for the screen reader
     const role = variant === 'error' || variant === 'warning' ? 'alert' : 'status';
 
@@ -42,6 +48,25 @@ export default function InlineAlert({ variant, title, children, items, action, o
                     <ul className="list-disc ps-5 space-y-0.5">
                         {items.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}
                     </ul>
+                )}
+                {details && details.items.length > 0 && (
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => setDetailsOpen(open => !open)}
+                            aria-expanded={detailsOpen}
+                            aria-controls={detailsId}
+                            className="inline-flex items-center gap-1 font-medium hover:underline"
+                        >
+                            <DetailsIcon size={16} className="shrink-0" />
+                            {details.label}
+                        </button>
+                        {detailsOpen && (
+                            <ul id={detailsId} className="list-disc ps-5 space-y-0.5 mt-1">
+                                {details.items.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}
+                            </ul>
+                        )}
+                    </div>
                 )}
                 {action && (
                     <button

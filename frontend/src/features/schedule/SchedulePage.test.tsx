@@ -545,11 +545,20 @@ describe('SchedulePage', () => {
             await user.click(await screen.findByRole('button', { name: 'שיבוץ אוטומטי' }));
 
             const breaks = (await screen.findByText('השיבוץ כולל חריגות מהכללים או מהבקשות')).closest('[role="alert"]');
-            const notes = screen.getByText('השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות').closest('[role="alert"]');
+            const notes = screen.getByText('השיבוץ הושלם, אבל נשארה עמדה אחת ריקה').closest('[role="alert"]');
             expect(breaks).toHaveClass('bg-red-50');
             expect(breaks).toHaveTextContent('מינימום המשמרות הורד מ-4 ל-2');
             expect(notes).toHaveClass('bg-amber-50');
+            // The empty slots stay folded until the arrow is pressed
+            expect(notes).not.toHaveTextContent('חסרים 1');
+            const toggle = within(notes as HTMLElement).getByRole('button', { name: 'פירוט העמדות הריקות' });
+            expect(toggle).toHaveAttribute('aria-expanded', 'false');
+            await user.click(toggle);
+            expect(toggle).toHaveAttribute('aria-expanded', 'true');
             expect(notes).toHaveTextContent('חסרים 1');
+            await user.click(toggle);
+            expect(notes).not.toHaveTextContent('חסרים 1');
+            await user.click(toggle);
             // The red one comes first
             expect(breaks!.compareDocumentPosition(notes!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 

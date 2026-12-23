@@ -324,6 +324,7 @@ export default function SchedulePage() {
                                 variant={issue.variant}
                                 title={issue.title}
                                 items={issue.items}
+                                details={issue.details}
                                 onDismiss={autoAssign.dismissIssues}
                                 className="shrink-0"
                             >

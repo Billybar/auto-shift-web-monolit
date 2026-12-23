@@ -74,11 +74,13 @@ describe('useAutoAssign', () => {
         // Nothing the schedule bends: one yellow alert, with the score
         expect(result.current.issues).toHaveLength(1);
         const [notes] = result.current.issues;
-        expect(notes).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות' });
+        expect(notes).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם, אבל נשארה עמדה אחת ריקה' });
         expect(notes.message).toContain('ציון קנסות: 4');
-        expect(notes.items).toHaveLength(2);
-        expect(notes.items?.[0]).toContain('shift 1 · role 3: חסרים 1');
-        expect(notes.items?.[1]).toBe('emp 8: אין תפקיד פעיל, ולכן לא שובץ');
+        expect(notes.items).toEqual(['emp 8: אין תפקיד פעיל, ולכן לא שובץ']);
+        // The empty slots are folded under the arrow
+        expect(notes.details?.label).toBe('פירוט העמדות הריקות');
+        expect(notes.details?.items).toHaveLength(1);
+        expect(notes.details?.items[0]).toContain('shift 1 · role 3: חסרים 1');
     });
 
     it('sends what is frozen, and says what it cost', async () => {
@@ -189,7 +191,10 @@ describe('useAutoAssign', () => {
 
     it('puts what the schedule bends in red above the empty slots, and one dismiss closes both', async () => {
         vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({
-            unfilled_slots: [{ shift_id: 1, position_id: 3, date: SUN, missing: 2 }],
+            unfilled_slots: [
+                { shift_id: 1, position_id: 3, date: SUN, missing: 2 },
+                { shift_id: 2, position_id: 3, date: SUN, missing: 1 },
+            ],
             warnings: [
                 { code: 'min_shifts_lowered', employee_id: 9, requested: 4, applied: 2 },
                 { code: 'must_work_ignored', employee_id: 8, shift_id: 1, date: SUN },
@@ -203,11 +208,13 @@ describe('useAutoAssign', () => {
         expect(breaks).toMatchObject({ variant: 'error', title: 'השיבוץ כולל חריגות מהכללים או מהבקשות' });
         expect(breaks.message).toContain('ציון קנסות: 4');
         expect(breaks.items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים']);
-        expect(notes).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות' });
+        // The title counts the missing people, not the slots
+        expect(notes).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם, אבל נשארו 3 עמדות ריקות' });
         expect(notes.message).toBeUndefined();
-        expect(notes.items).toHaveLength(2);
-        expect(notes.items?.[0]).toContain('shift 1 · role 3: חסרים 2');
-        expect(notes.items?.[1]).toMatch(/^emp 8: אילוץ "חייב" .* לא נלקח בחשבון/);
+        expect(notes.items).toHaveLength(1);
+        expect(notes.items?.[0]).toMatch(/^emp 8: אילוץ "חייב" .* לא נלקח בחשבון/);
+        expect(notes.details?.items).toHaveLength(2);
+        expect(notes.details?.items[0]).toContain('shift 1 · role 3: חסרים 2');
 
         act(() => result.current.dismissIssues());
         expect(result.current.issues).toEqual([]);
