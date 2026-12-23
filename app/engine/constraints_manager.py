@@ -35,18 +35,10 @@ def weekend_streak_reached(state: Optional[EmployeeHistoricalState], rules: Loca
     )
 
 
-def weekend_must_work(
-    employee_id: int, weekly_constraints: Iterable[WeeklyConstraintInput], cells: FrozenSet[Tuple[int, int]],
-) -> bool:
-    """
-    True when a must_work mark leaves the employee only weekend shifts that day (cells: the week's
-    (day_idx, shift_id) weekend shifts): the mark wins over limit_weekend_streak. The marks' shift_ids
-    should already be narrowed to the shifts the employee can fill, as the solver does.
-    """
-    return any(
-        c.type == ConstraintType.MUST_WORK and c.employee_id == employee_id and c.shift_ids
-        and all((c.day_idx, s) in cells for s in c.shift_ids)
-        for c in weekly_constraints
+def mark_cells(marks: Iterable[WeeklyConstraintInput]) -> FrozenSet[Tuple[int, int, int]]:
+    """(employee_id, day_idx, shift_id) of every shift the must_work marks cover."""
+    return frozenset(
+        (c.employee_id, c.day_idx, s) for c in marks if c.type == ConstraintType.MUST_WORK for s in c.shift_ids
     )
 
 
@@ -61,17 +53,30 @@ class ConstraintManager:
     keeps the slack as low as possible (relaxation_cost). With a freeze, frozen cards stay even when
     they break a hard rule, and new placements still have to respect it around them; must_work
     marks then get slack too, so leaving every open cell empty is always a solution.
+
+    must_work marks win over the hard rules (rest, the daily and weekly limits, the work and weekend
+    streaks): a scheduler who marks a shift as a must means it. A rule gives way only where the marks
+    alone break it (every shift worked in the break is a mark cell), through a break variable in
+    rule_breaks that relaxation_cost keeps as low as possible. So a week without clashing marks gets
+    no break variable, and without a freeze the model is never infeasible: placing one shift per
+    mark and nothing else is always a solution. The schedule check tags the same breaks
+    (by_must_work), with the same conditions, so every break the engine makes is tagged there.
     """
 
     def __init__(
         self, model, shift_vars, employees, shifts, weights, num_days=7,
         freeze: Optional[FreezeInput] = None, rules: Optional[LocationRulesInput] = None,
+        must_work_marks: Optional[Sequence[WeeklyConstraintInput]] = None,
     ):
         """
         :param shifts: ShiftDefinitions with valid hours (raises InvalidShiftHours otherwise)
         :param freeze: the frozen parts of the board; None when nothing is frozen
         :param rules: the location's hard rules; None means the defaults (the behaviour before them)
+        :param must_work_marks: the must_work marks that win over the rules, over the shifts the
+            employee can fill, those a frozen card already meets included; None means the must_work
+            marks given to apply_all_constraints
         """
+        self.must_work_marks = must_work_marks
         self.model = model
         self.shift_vars = shift_vars
         self.employees = employees
@@ -88,6 +93,13 @@ class ConstraintManager:
         self.min_shifts_steps: Dict[int, List[object]] = {}
         # must_work marks a run with a freeze misses
         self.must_work_slack: List[Tuple[WeeklyConstraintInput, object]] = []
+        # The hard rules broken for must_work marks: (variable, its upper bound)
+        self.rule_breaks: List[Tuple[object, int]] = []
+        # The must_work marks that win over the rules (set in apply_all_constraints): their cells, and
+        # how many fall on each (employee, day) and in each employee's week
+        self.mark_cells: FrozenSet[Tuple[int, int, int]] = frozenset()
+        self.marks_per_day: Counter = Counter()
+        self.marks_per_week: Counter = Counter()
         # Employees allowed 2 shifts in one work day (set from their settings in apply_all_constraints)
         self.double_ok: Dict[int, DoubleShiftPreference] = {}
         self.timings = shift_timing.build_timings(shifts)
@@ -113,28 +125,77 @@ class ConstraintManager:
             pref = getattr(employee_settings.get(emp.id), 'double_shift_pref', None)
             if pref is not None and pref != DoubleShiftPreference.NOT_ALLOWED:
                 self.double_ok[emp.id] = DoubleShiftPreference(pref)
+        employee_ids = {emp.id for emp in self.employees}
+        marks = [
+            c for c in ((weekly_constraints or []) if self.must_work_marks is None else self.must_work_marks)
+            if c.type == ConstraintType.MUST_WORK and c.shift_ids and c.employee_id in employee_ids
+        ]
+        self.mark_cells = frozenset(cell for cell in mark_cells(marks) if cell in self.shift_vars)
+        self.marks_per_day = Counter((c.employee_id, c.day_idx) for c in marks)
+        self.marks_per_week = Counter(c.employee_id for c in marks)
         self._add_hard_constraints(employee_settings, employee_states, weekly_constraints)
         return self._get_objective_terms(employee_settings, employee_states, weekly_constraints)
 
-    def relaxation_cost(self):
+    def relaxation_cost(self, extra_breaks: Sequence[Tuple[object, int]] = ()):
         """
-        The cost of missing weekly minimums (and, with a freeze, must_work marks), to minimize before
-        anything else. Each missed unit costs M, more than all the spread terms together, so the
-        smallest total wins first; then the k-th missed shift of one employee adds k, so the most
-        even split of that total wins (two employees missing 1 each beat one missing 2).
-        A missed must_work weighs the same as one missed shift of a minimum.
+        What the model gives up, to minimize before anything else, in three tiers. Each tier weighs
+        more than the most the tiers below it can add up to, so a lower tier never pays for a higher one:
+        1. must_work marks missed (only with a freeze): a mark is kept before anything else;
+        2. hard rules broken for must_work marks (rule_breaks, plus extra_breaks: the shifts staffed
+           above their demand, CoverageModel.overstaff), each unit counted once: the fewest breaks;
+        3. weekly minimums missed: each missed unit costs M, more than all the spread terms together,
+           so the smallest total wins first; then the k-th missed shift of one employee adds k, so
+           the most even split of that total wins (two employees missing 1 each beat one missing 2).
+        A tier with no variables adds nothing, so a week without clashing marks costs what it did.
+        :param extra_breaks: (variable, its upper bound), like rule_breaks
         """
         spread_terms = [k * step for steps in self.min_shifts_steps.values() for k, step in enumerate(steps, 1)]
         most_spread = sum(len(steps) * (len(steps) + 1) // 2 for steps in self.min_shifts_steps.values())
-        missed = sum(self.min_shifts_slack.values()) + sum(slack for _, slack in self.must_work_slack)
-        return (most_spread + 1) * missed + sum(spread_terms)
+        most_missed = sum(len(steps) for steps in self.min_shifts_steps.values())
+        minimums = (most_spread + 1) * sum(self.min_shifts_slack.values()) + sum(spread_terms)
+        break_weight = (most_spread + 1) * most_missed + most_spread + 1
+
+        breaks = list(self.rule_breaks) + list(extra_breaks)
+        broken = sum(var for var, _ in breaks)
+        mark_weight = break_weight * (sum(most for _, most in breaks) + 1)
+
+        missed_marks = sum(slack for _, slack in self.must_work_slack)
+        return mark_weight * missed_marks + break_weight * broken + minimums
+
+    def _daily_rule(self, emp_id: int, d: int) -> int:
+        """
+        The daily rule: one shift a day (2 for an employee whose double_shift_pref allows it), or the
+        frozen cards of that day when there are more.
+        """
+        return max(2 if emp_id in self.double_ok else 1, self.frozen_per_day[(emp_id, d)])
 
     def daily_limit(self, emp_id: int, d: int) -> int:
         """
-        One shift a day (2 for an employee whose double_shift_pref allows it), or the frozen cards
-        of that day when there are more.
+        The most shifts the employee can get on day d: the daily rule, or the must_work marks of that
+        day when there are more (they win over the rule). A bound for the soft terms, not the rule.
         """
-        return max(2 if emp_id in self.double_ok else 1, self.frozen_per_day[(emp_id, d)])
+        return max(self._daily_rule(emp_id, d), self.marks_per_day[(emp_id, d)])
+
+    def _new_break(self, name: str, most: int = 1):
+        """A variable for a hard rule broken for must_work marks (0..most), counted in relaxation_cost."""
+        var = self.model.NewBoolVar(name) if most == 1 else self.model.NewIntVar(0, most, name)
+        self.rule_breaks.append((var, most))
+        return var
+
+    def _marked(self, emp_id: int, cells: Iterable[Tuple[int, int]]) -> bool:
+        """True when every (day_idx, shift_id) of the employee is a must_work mark cell."""
+        return all((emp_id, d, s) in self.mark_cells for d, s in cells)
+
+    def _only_marks(self, emp_id: int, days: Iterable[int], brk, most: int) -> None:
+        """The break `brk` (0..most) may be used only while the employee works no unmarked shift on `days`."""
+        for d in days:
+            for s in self.shifts:
+                if (emp_id, d, s.id) not in self.mark_cells:
+                    self.model.Add(brk + most * self.shift_vars[(emp_id, d, s.id)] <= most)
+
+    def _marked_shift_worked(self, emp_id: int, d: int) -> list:
+        """The shift variables of the employee's must_work mark cells on day d."""
+        return [self.shift_vars[(emp_id, d, s.id)] for s in self.shifts if (emp_id, d, s.id) in self.mark_cells]
 
     def _most_shifts(self, emp_id: int) -> int:
         """The most shifts the daily limits allow in the week (num_days without a freeze)."""
@@ -226,12 +287,19 @@ class ConstraintManager:
     def _add_hard_constraints(self, employee_settings, employee_states, weekly_constraints):
         # 1. Demand coverage lives in CoverageModel (per role, with reported shortages)
 
-        # 2. Daily Limit: One shift per day per employee (2 when their double_shift_pref allows it)
+        # 2. Daily Limit: One shift per day per employee (2 when their double_shift_pref allows it).
+        # More must_work marks that day than that win over it, while only marked shifts are worked
         for emp in self.employees:
             for d in range(self.num_days):
-                self.model.Add(
-                    sum(self.shift_vars[(emp.id, d, s.id)] for s in self.shifts) <= self.daily_limit(emp.id, d)
-                )
+                worked = sum(self.shift_vars[(emp.id, d, s.id)] for s in self.shifts)
+                rule = self._daily_rule(emp.id, d)
+                extra = self.marks_per_day[(emp.id, d)] - rule
+                if extra > 0:
+                    over = self._new_break(f'daily_break_e{emp.id}_d{d}', extra)
+                    self._only_marks(emp.id, [d], over, extra)
+                    self.model.Add(worked <= rule + over)
+                else:
+                    self.model.Add(worked <= rule)
 
         # 3. Weekly Limits (from EmployeeSettings)
         for emp in self.employees:
@@ -239,7 +307,15 @@ class ConstraintManager:
             if settings:
                 all_emp_shifts = [self.shift_vars[(emp.id, d, s.id)] for d in range(self.num_days) for s in self.shifts]
                 frozen_count = sum(self.frozen_per_day[(emp.id, d)] for d in range(self.num_days))
-                self.model.Add(sum(all_emp_shifts) <= max(settings.max_shifts_per_week, frozen_count))
+                max_shifts = max(settings.max_shifts_per_week, frozen_count)
+                # More must_work marks than the maximum win over it, while only marked shifts are worked
+                extra = self.marks_per_week[emp.id] - max_shifts
+                if extra > 0:
+                    over = self._new_break(f'max_break_e{emp.id}', extra)
+                    self._only_marks(emp.id, range(self.num_days), over, extra)
+                    self.model.Add(sum(all_emp_shifts) <= max_shifts + over)
+                else:
+                    self.model.Add(sum(all_emp_shifts) <= max_shifts)
                 if emp.id in self.freeze.employee_ids:
                     continue  # The whole week is fixed, so there is no minimum to reach
                 # A flexible lower bound: missed only when the week can't give the employee more
@@ -274,30 +350,28 @@ class ConstraintManager:
                 self.model.Add(sum(variables) >= 1)
 
         for emp in self.employees:
-            # 5. Minimum rest: no two shifts less than MIN_REST apart (e.g. night, then the next morning)
+            # 5. Minimum rest: no two shifts less than MIN_REST apart (e.g. night, then the next morning).
+            # Two must_work marks win over it
             for first, second, offset in self.rest.hard:
                 for d in range(self.num_days - offset):
-                    if {(emp.id, d, first), (emp.id, d + offset, second)} <= self.freeze.cards.keys():
-                        continue  # Both stay as they are
-                    self.model.Add(
-                        self.shift_vars[(emp.id, d, first)] + self.shift_vars[(emp.id, d + offset, second)] <= 1
-                    )
+                    self._add_rest_pair(emp.id, (d, first), (d + offset, second))
 
             # 5a. The same for 2 shifts on one work day, for an employee allowed them (the daily limit
-            # keeps everyone else to one)
+            # keeps everyone else to one); two marks of that day win over it
             if emp.id in self.double_ok:
                 for first, second, _ in self.rest.same_day_hard:
                     for d in range(self.num_days):
-                        if {(emp.id, d, first), (emp.id, d, second)} <= self.freeze.cards.keys():
-                            continue  # Both stay as they are
-                        self.model.Add(
-                            self.shift_vars[(emp.id, d, first)] + self.shift_vars[(emp.id, d, second)] <= 1
-                        )
+                        self._add_rest_pair(emp.id, (d, first), (d, second), self.marks_per_day[(emp.id, d)] > 1)
 
-            # 5b. The same across the week boundary, from the end of the employee's last shift last week
+            # 5b. The same across the week boundary, from the end of the employee's last shift last week.
+            # A must_work mark wins over it
             for d, shift_id, rest in self._rest_after_last_week(employee_states.get(emp.id)):
                 if rest < shift_timing.MIN_REST and (emp.id, d, shift_id) not in self.freeze.cards:
-                    self.model.Add(self.shift_vars[(emp.id, d, shift_id)] == 0)
+                    variable = self.shift_vars[(emp.id, d, shift_id)]
+                    if self._marked(emp.id, [(d, shift_id)]):
+                        self.model.Add(variable <= self._new_break(f'rest_break_e{emp.id}_d{d}_s{shift_id}'))
+                    else:
+                        self.model.Add(variable == 0)
 
         # 6. Max Work Streak (at most MAX_WORK_STREAK days in a row). The previous week's trailing
         # streak counts only when the location's rules say so (work_streak_scope ROLLING)
@@ -314,19 +388,12 @@ class ConstraintManager:
 
             state = employee_states.get(emp.id)
             streak = state.history_streak if (state and self.rules.streak_counts_history) else 0
-
-            run = shift_timing.MAX_WORK_STREAK + 1
-            if streak > 0:
-                limit = run - streak
-                # Apply historical constraint if within current week
-                if 0 < limit <= self.num_days:
-                    self._limit_streak(emp.id, work_days_vars, limit)
-            else:
-                self._limit_streak(emp.id, work_days_vars, run)
+            self._limit_streak(emp.id, work_days_vars, streak)
 
         # 7. Weekends in a row (the location's limit_weekend_streak): after MAX_WEEKEND_STREAK worked
         # weekends, this week's weekend shifts are off. A frozen weekend card stays (the weekend is
-        # worked anyway), and a must_work mark on the weekend wins, so the rule never adds infeasibility
+        # worked anyway), and must_work marks on the weekend win (one break for the weekend), so the
+        # rule never adds infeasibility. The weekend's other shifts stay off even then
         if self.rules.limit_weekend_streak:
             weekend = shift_timing.weekend_cells(self.timings, self.num_days)
             for emp in self.employees:
@@ -334,23 +401,62 @@ class ConstraintManager:
                     continue
                 if any((emp.id, d, s) in self.freeze.cards for d, s in weekend):
                     continue
-                if weekend_must_work(emp.id, weekly_constraints or [], weekend):
-                    continue
+                marked = [(d, s) for d, s in sorted(weekend) if self._marked(emp.id, [(d, s)])]
+                weekend_break = self._new_break(f'weekend_break_e{emp.id}') if marked else None
                 for d, s in weekend:
-                    self.model.Add(self.shift_vars[(emp.id, d, s)] == 0)
+                    variable = self.shift_vars[(emp.id, d, s)]
+                    if (d, s) in marked:
+                        self.model.Add(variable <= weekend_break)
+                    else:
+                        self.model.Add(variable == 0)
 
-    def _limit_streak(self, emp_id: int, work_days_vars: list, limit: int) -> None:
+    def _add_rest_pair(
+        self, emp_id: int, first: Tuple[int, int], second: Tuple[int, int], marks_may_break: bool = True,
+    ) -> None:
         """
-        Forbids working all of the week's first `limit` days. When frozen cards already do, they
-        stay and the streak isn't made longer: the next day without one is off.
+        Not both of two (day_idx, shift_id) less than MIN_REST apart. Skipped when both are frozen
+        cards (they stay as they are); when both are must_work mark cells (and marks_may_break), the
+        marks win: a break variable lets both be worked.
         """
-        frozen_days = [self.frozen_per_day[(emp_id, d)] > 0 for d in range(self.num_days)]
-        if self.num_days < limit or not all(frozen_days[:limit]):
-            self.model.Add(sum(work_days_vars[:limit]) < limit)
+        cells = [(emp_id, d, s) for d, s in (first, second)]
+        if set(cells) <= self.freeze.cards.keys():
             return
-        next_open = next((d for d in range(limit, self.num_days) if not frozen_days[d]), None)
-        if next_open is not None:
-            self.model.Add(work_days_vars[next_open] == 0)
+        both = sum(self.shift_vars[cell] for cell in cells)
+        if marks_may_break and self._marked(emp_id, (first, second)):
+            name = f'rest_break_e{emp_id}_d{first[0]}_s{first[1]}_d{second[0]}_s{second[1]}'
+            self.model.Add(both <= 1 + self._new_break(name))
+        else:
+            self.model.Add(both <= 1)
+
+    def _limit_streak(self, emp_id: int, work_days_vars: list, history: int) -> None:
+        """
+        At most MAX_WORK_STREAK work days in a row, counting the `history` days worked right before
+        the week. Each run of MAX_WORK_STREAK + 1 days that ends inside the week needs a day off; its
+        days inside the week are the week's first `length` days, from the shortest run (the most
+        history) to the run of the week's own days.
+
+        A window with a day off breaks every longer one too, so only the shortest is added, unless
+        every day of it has a must_work mark: then the marks win (a break variable, usable only while
+        a marked shift is worked on each of those days) and the next longer window is added as well,
+        so the run isn't made longer than the marks. When frozen cards fill the window, they stay and
+        the streak isn't made longer: the next day without one is off.
+        """
+        run = shift_timing.MAX_WORK_STREAK + 1
+        frozen_days = [self.frozen_per_day[(emp_id, d)] > 0 for d in range(self.num_days)]
+        for length in range(run - min(history, run - 1), min(run, self.num_days) + 1):
+            window = work_days_vars[:length]
+            if all(frozen_days[:length]):
+                next_open = next((d for d in range(length, self.num_days) if not frozen_days[d]), None)
+                if next_open is not None:
+                    self.model.Add(work_days_vars[next_open] == 0)
+                return
+            if not all(self.marks_per_day[(emp_id, d)] for d in range(length)):
+                self.model.Add(sum(window) < length)
+                return
+            streak_break = self._new_break(f'streak_break_e{emp_id}_n{length}')
+            for d in range(length):
+                self.model.Add(streak_break <= sum(self._marked_shift_worked(emp_id, d)))
+            self.model.Add(sum(window) <= length - 1 + streak_break)
 
     def _get_objective_terms(self, employee_settings, employee_states, weekly_constraints=None):
         objective_terms = []

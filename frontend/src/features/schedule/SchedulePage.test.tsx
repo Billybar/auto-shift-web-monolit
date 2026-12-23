@@ -536,7 +536,7 @@ describe('SchedulePage', () => {
             ]);
             vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
                 status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
-                unfilled_slots: [], warnings: [],
+                unfilled_slots: [], warnings: [], rule_breaks: [],
             }));
             const { user } = renderPage();
             const run = async (times: number) => {
@@ -566,7 +566,7 @@ describe('SchedulePage', () => {
             ]);
             vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
                 status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
-                unfilled_slots: [], warnings: [],
+                unfilled_slots: [], warnings: [], rule_breaks: [],
             }));
             const { user } = renderPage();
 

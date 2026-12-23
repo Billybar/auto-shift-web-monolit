@@ -69,6 +69,13 @@ describe('describeViolation', () => {
     ])('describes %s', (_name, issue, expected) => {
         expect(describeViolation(issue, names)).toBe(expected);
     });
+
+    it('tags a rule the "must work" marks broke', () => {
+        const issue = violation({ code: 'max_shifts', count: 6, limit: 5, by_must_work: true });
+
+        expect(describeViolation(issue, names)).toBe('עובד 7: 6 משמרות, מעל המקסימום השבועי (5) (לפי אילוץ "חייב")');
+        expect(describeViolation({ ...issue, by_must_work: false }, names)).toBe('עובד 7: 6 משמרות, מעל המקסימום השבועי (5)');
+    });
 });
 
 const MIN_SHIFTS: ScheduleCheckWarning = { employee_id: 7, cells: [], code: 'min_shifts', count: 1, limit: 2 };

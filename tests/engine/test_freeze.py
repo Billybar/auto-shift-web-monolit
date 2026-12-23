@@ -430,7 +430,8 @@ def _random_run(seed):
             shifts=shifts, demand=demand, employee_positions=positions, weekly_constraints=marks,
             employee_settings=settings, employee_states=states, active_employee_ids=[1, 2, 3, 4, 5], num_days=7,
         ).violations
-        return {(v.code, v.employee_id, v.cells) for v in found}
+        # The must_work marks win over the rules they alone break
+        return {(v.code, v.employee_id, v.cells) for v in found if not v.by_must_work}
 
     employees = [Employee(id=i, is_active=i != 6) for i in ids]
     result = solve(

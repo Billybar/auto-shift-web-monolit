@@ -406,6 +406,69 @@ def test_auto_generate_says_when_the_cut_is_not_proven(client, db_session, role_
     assert [w["code"] for w in response.json()["warnings"]] == ["min_shifts_lowered", "min_shifts_cut_unproven"]
 
 
+def _must_work(db_session, employee, shift, day):
+    db_session.add(WeeklyConstraint(
+        employee_id=employee.id, group_id=shift.constraint_group_id, date=day, constraint_type=ConstraintType.MUST_WORK,
+    ))
+
+
+def test_auto_generate_keeps_clashing_must_work_marks_and_reports_the_break(client, db_session, role_site):
+    """A marked Sunday night, then a marked Monday morning: no rest between them, but both are kept."""
+    location, supervisor, guard, morning, only_guard, both = role_site
+    night = make_shift(db_session, location, "לילה", "23:00", "07:00")
+    db_session.add(ShiftDemand(shift_definition_id=night.id, day_of_week=0, position_id=guard.id, required_employees=1))
+    db_session.add(ShiftDemand(shift_definition_id=morning.id, day_of_week=1, position_id=guard.id, required_employees=1))
+    _must_work(db_session, only_guard, night, SUNDAY)
+    _must_work(db_session, only_guard, morning, SUNDAY + datetime.timedelta(days=1))
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id)
+    body = response.json()
+    rows = [
+        {k: a[k] for k in ("employee_id", "shift_id", "date", "position_id")} for a in body["draft_assignments"]
+    ]
+    checked = _check(client, location.id, rows)
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert body["status"] in ("OPTIMAL", "FEASIBLE")
+    assert {(a["shift_id"], a["date"]) for a in body["draft_assignments"] if a["employee_id"] == only_guard.id} == {
+        (night.id, "2026-10-25"), (morning.id, "2026-10-26"),
+    }
+    assert [(v["code"], v["employee_id"], v["by_must_work"]) for v in body["rule_breaks"]] == [
+        ("short_rest", only_guard.id, True),
+    ]
+    assert body["rule_breaks"][0]["cells"] == [
+        {"shift_id": night.id, "date": "2026-10-25"}, {"shift_id": morning.id, "date": "2026-10-26"},
+    ]
+    # The check of the same draft flags the break, tagged the same way
+    assert [(v["code"], v["by_must_work"]) for v in checked.json()["violations"]] == [("short_rest", True)]
+
+
+def test_auto_generate_staffs_above_the_demand_for_must_work_marks(client, db_session, role_site):
+    """Three guards marked on a slot of one guard: all of them are placed, and the result says so."""
+    location, supervisor, guard, morning, only_guard, both = role_site
+    third = make_employee(db_session, location, [guard], primary=guard)
+    for employee in (only_guard, both, third):
+        _must_work(db_session, employee, morning, SUNDAY)
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = _auto_generate(client, location.id)
+    app.dependency_overrides.clear()
+
+    body = response.json()
+    assert {(a["employee_id"], a["position_id"]) for a in body["draft_assignments"]} == {
+        (only_guard.id, guard.id), (third.id, guard.id), (both.id, supervisor.id),
+    }
+    assert body["warnings"] == [{
+        "code": "must_work_over_demand", "shift_id": morning.id, "position_id": guard.id, "date": str(SUNDAY),
+        "extra": 1,
+    }]
+    assert body["rule_breaks"] == []
+
+
 def test_auto_generate_with_nobody_staffable_returns_error_code(client, db_session):
     location = make_location(db_session)
     make_position(db_session, location, "מאבטח")

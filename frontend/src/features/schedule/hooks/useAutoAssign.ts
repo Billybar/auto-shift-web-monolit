@@ -7,15 +7,8 @@ import { notify } from '@/lib/notify';
 import type { Assignment, AutoScheduleFreeze, AutoScheduleResult, ShiftDayDemand } from '@/types';
 import { formatDayLabel } from './scheduleLabels';
 import type { NameLookups } from './scheduleLabels';
+import { describeViolation } from './useScheduleCheck';
 import { boardKeyOf } from './scheduleWeek';
-
-// Shown when the solver finds no schedule that satisfies every hard rule (see ConstraintManager).
-// Missing people no longer fail the run: those slots come back empty and are listed instead. Nor does a
-// weekly minimum: the engine lowers it when the week can't meet it (min_shifts_lowered).
-export const INFEASIBLE_CAUSES = [
-    'אילוצי "חייב" שמתנגשים זה בזה או עם כללי המנוחה (פחות מ-8 שעות בין משמרות, למשל לילה ולמחרת בוקר), או שתי משמרות באותו יום',
-    'מקסימום משמרות שבועי שנמוך ממספר אילוצי "חייב" של העובד',
-];
 
 // Outcome of the last auto-assign run that needs explaining; shown above the grid until dismissed
 export interface EngineIssue {
@@ -25,7 +18,10 @@ export interface EngineIssue {
     items?: string[];
 }
 
-/** One line per gap the engine left, and per input it set aside, by role and day. `hasFreeze`: parts of the board were frozen. */
+/**
+ * One line per gap the engine left, per input it set aside, and per rule it broke for "must work" marks
+ * (they win over the rules), by role and day. `hasFreeze`: parts of the board were frozen.
+ */
 export const describeEngineResult = (response: AutoScheduleResult, names: NameLookups, hasFreeze = false): string[] => {
     const { shiftName, positionName, employeeName } = names;
 
@@ -44,9 +40,12 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
                 return `${employeeName(warning.employee_id)}: מינימום המשמרות הורד מ-${warning.requested} ל-${warning.applied}, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים${hasFreeze ? ' מחוץ לחלקים המוקפאים' : ''}`;
             case 'min_shifts_cut_unproven':
                 return 'המנוע לא הספיק לוודא שהורדת המינימום היא הקטנה ביותר האפשרית. אפשר להריץ שוב.';
+            case 'must_work_over_demand':
+                return `${formatDayLabel(warning.date)} · ${shiftName(warning.shift_id)} · ${positionName(warning.position_id)}: שובצו ${warning.extra} מעל התקן, בגלל אילוצי "חייב"`;
         }
     });
-    return [...gaps, ...warnings];
+    const ruleBreaks = response.rule_breaks.map(issue => describeViolation(issue, names));
+    return [...gaps, ...ruleBreaks, ...warnings];
 };
 
 interface AutoAssignOptions {
@@ -97,7 +96,8 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
             setIssue(null);
             const response = await generateAutoSchedule(locationId, startDate, freeze);
 
-            // The board keeps its assignments; explain why nothing was found
+            // The board keeps its assignments; explain why nothing was found. Every hard rule gives way
+            // to "must work" marks, so only the time limit should fail a run; 'infeasible' is a guard
             if (response.status === 'FAILED') {
                 setIssue(response.failure_reason === 'time_limit'
                     ? {
@@ -108,8 +108,7 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
                     : {
                         variant: 'error',
                         title: 'לא נמצא שיבוץ אפשרי',
-                        message: 'המערכת לא מצאה שיבוץ שעומד בכל הכללים הקשיחים. הסיבות הנפוצות:',
-                        items: INFEASIBLE_CAUSES,
+                        message: 'המערכת לא מצאה שיבוץ. נסה שוב, ואם זה חוזר פנה לתמיכה.',
                     });
                 return;
             }

@@ -29,9 +29,12 @@ export const htmlFileError = (file: File): string | null => {
     return name.endsWith('.html') || name.endsWith('.htm') ? null : 'יש לבחור קובץ HTML (סיומת ‎.html או ‎.htm).';
 };
 
-// Nothing the user must read: every employee in the file (or the sync) was found and updated
+// Nothing the user must read: every employee in the file (or the sync) was found and updated,
+// and each of them had at least one constraint
 export const isCleanImport = (result: ImportConstraintsResult): boolean =>
-    result.processed_employees_count > 0 && result.missing_employees.length === 0;
+    result.processed_employees_count > 0
+    && result.missing_employees.length === 0
+    && result.no_constraints_employees.length === 0;
 
 interface ImportRequest {
     file: File;
@@ -42,7 +45,7 @@ interface ImportRequest {
 /**
  * The constraints import form: an HTML export from an external system, its source (detected from the
  * file by default), and the week it covers (the upcoming Sunday by default). A clean import shows a toast; one that needs explaining
- * (unlinked employees, or nobody found) is kept as `result`. Any import that updated employees
+ * (unlinked employees, employees without constraints, or nobody found) is kept as `result`. Any import that updated employees
  * refreshes every cached view of constraints. Mount it once per opening, since it starts empty.
  */
 export function useImportConstraints(locationId: number) {

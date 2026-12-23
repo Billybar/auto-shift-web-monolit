@@ -17,6 +17,15 @@ class EngineShortage:
     missing: int
 
 
+@dataclass(frozen=True)
+class EngineOverstaff:
+    """A role slot staffed `extra` people above its demand, for must_work marks."""
+    shift_id: int
+    position_id: int
+    day_idx: int
+    extra: int
+
+
 def role_cost(p: int, primary: Optional[int], other: Set[int], secondary_weight: int, other_weight: int) -> int:
     """
     What one shift in role p costs an employee whose active primary role is `primary` and whose active
@@ -57,11 +66,13 @@ class CoverageModel:
     exactly one role in each shift they work. Every hard rule and penalty keeps working on y.
 
     Coverage per (s, d, p): Σ_e x + short == demand, with short in [0, demand]. Slots can stay
-    empty (reported as shortages) but a shift is never staffed above its demand.
+    empty (reported as shortages) but a shift is never staffed above its demand, unless more
+    employees with a must_work mark on it (mark_cells) hold the role than it has free slots: then
+    the marks win, through `over` in overstaff (a rule break, see ConstraintManager.relaxation_cost).
 
     Frozen parts (FreezeInput): a frozen card's x always exists and is 1, even when the employee
     doesn't hold the role or the shift doesn't need it, and the other closed cells get no x.
-    Frozen cards above the demand stay; nobody is added to them.
+    Frozen cards above the demand stay; nobody is added to them, except for must_work marks.
     """
 
     def __init__(
@@ -74,10 +85,18 @@ class CoverageModel:
         employee_positions: Dict[int, Set[int]],
         num_days: int,
         freeze: FreezeInput = FreezeInput(),
+        mark_cells: Iterable[Tuple[int, int, int]] = (),
     ):
+        """
+        :param mark_cells: (employee_id, day_idx, shift_id) of the must_work marks, which win over the
+            demand (constraints_manager.mark_cells)
+        """
         self.model = model
         self.role_vars: Dict[Tuple[int, int, int, int], cp_model.IntVar] = {}
         self.shortages: Dict[Tuple[int, int, int], cp_model.IntVar] = {}
+        # (s, d, p) -> (people above the demand, its upper bound), only where the marks can force it
+        self.overstaff: Dict[Tuple[int, int, int], Tuple[cp_model.IntVar, int]] = {}
+        mark_cells = set(mark_cells)
 
         shift_ids = list(shift_ids)
         shift_id_set = set(shift_ids)
@@ -122,14 +141,25 @@ class CoverageModel:
                     model.Add(sum(xs) == y)
 
         filled: Dict[Tuple[int, int, int], List[cp_model.IntVar]] = {}
+        # Employees with a must_work mark on the shift who could fill the role
+        marked = Counter()
         for (e, d, s, p), x in self.role_vars.items():
             filled.setdefault((s, d, p), []).append(x)
+            if (e, d, s) in mark_cells and (e, d, s) not in freeze.cards:
+                marked[(s, d, p)] += 1
 
         for (s, d), positions in positions_needed.items():
             for p in positions:
                 required = max(demand[(s, d, p)], frozen_count[(s, d, p)])
                 short = model.NewIntVar(0, required, f'short_s{s}_d{d}_p{p}')
-                model.Add(sum(filled.get((s, d, p), [])) + short == required - outside_count[(s, d, p)])
+                staffed = sum(filled.get((s, d, p), [])) + short
+                extra = marked[(s, d, p)] - (required - frozen_count[(s, d, p)])
+                if extra > 0:
+                    over = model.NewIntVar(0, extra, f'over_s{s}_d{d}_p{p}')
+                    self.overstaff[(s, d, p)] = (over, extra)
+                    model.Add(staffed == required - outside_count[(s, d, p)] + over)
+                else:
+                    model.Add(staffed == required - outside_count[(s, d, p)])
                 self.shortages[(s, d, p)] = short
 
     def total_shortage(self) -> cp_model.LinearExpr:
@@ -213,3 +243,12 @@ class CoverageModel:
             if missing > 0:
                 shortages.append(EngineShortage(shift_id=s, position_id=p, day_idx=d, missing=missing))
         return assignments, shortages
+
+    def extract_overstaff(self, solver: cp_model.CpSolver) -> List[EngineOverstaff]:
+        """The slots the solution staffs above their demand, for must_work marks."""
+        overstaffed = []
+        for (s, d, p), (over, _) in self.overstaff.items():
+            extra = solver.Value(over)
+            if extra > 0:
+                overstaffed.append(EngineOverstaff(shift_id=s, position_id=p, day_idx=d, extra=extra))
+        return overstaffed

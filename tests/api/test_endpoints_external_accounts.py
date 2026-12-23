@@ -11,7 +11,7 @@ from app.core.errors import AppError
 from app.core.models import ExternalAccount, Location, User, WeeklyConstraint, WeeklyNote
 from app.services import constraints_sync_service
 from main import app
-from tests.factories import login_as, make_employee, make_location, make_shift
+from tests.factories import employee_user, login_as, make_employee, make_location, make_shift
 from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, reset_yalam_sessions
 
 WEEK = datetime.date(2026, 11, 29)  # A Sunday
@@ -214,6 +214,10 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
     night = make_shift(db_session, location, "לילה", "23:00", "07:00")
     employee = make_employee(db_session, location)
     employee.yalam_id = "90001"
+    # Linked, with a login, and nothing marked in Yalam
+    idle = make_employee(db_session, location)
+    idle.yalam_id = "90003"
+    employee_user(db_session, idle)
     user = _scheduler(db_session, [location])
     _account(db_session, user)
     db_session.commit()
@@ -223,6 +227,7 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
         # Sunday morning cannot, Sunday noon wants, Monday evening fixed
         _employee_row("90001", 1001, requests=[(1, 1, 2), (1, 2, 1)], fixed=[(2, 3)]),
         _employee_row("90002", 1002, requests=[(1, 1, 2)]),
+        _employee_row("90003", 1003),
     ]
     # Away on Wednesday
     yalam.absences = [{"EmpUniqID": 1001, "StartDate": "2026-12-02T00:00:00.000Z",
@@ -235,8 +240,10 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
 
     assert response.status_code == 200
     assert response.json() == {
-        "status": "success", "source": "yalam", "processed_employees_count": 1,
+        "status": "success", "source": "yalam", "processed_employees_count": 2,
         "imported_notes_count": 0, "missing_employees": [{"external_id": "90002", "name": "עובד"}],
+        # Named as in AutoShift (their login), not as in Yalam
+        "no_constraints_employees": [{"employee_id": idle.id, "name": "W K"}],
     }
     stored = {
         (row.group_id, row.date, row.constraint_type.value)
@@ -250,7 +257,7 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
         (m, wednesday, "cannot_work"), (e, wednesday, "cannot_work"), (n, wednesday, "cannot_work"),
     }
     # The week counts as submitted, like a file import
-    assert db_session.execute(select(WeeklyNote.week_start_date)).scalars().all() == [WEEK]
+    assert db_session.execute(select(WeeklyNote.week_start_date)).scalars().all() == [WEEK, WEEK]
     assert yalam.requests_to("/constraints-overview")[0].url.params["fromDate"] == "2026-11-29T00:00:00.000Z"
     account = db_session.execute(select(ExternalAccount)).scalar_one()
     db_session.refresh(account)

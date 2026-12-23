@@ -446,6 +446,38 @@ def generate_weekly_schedule(
     ]
     if result.lowered_min_shifts and not result.min_shifts_cut_proven:
         warnings.append(schemas.MinShiftsCutUnprovenWarning())
+    warnings += [
+        schemas.MustWorkOverDemandWarning(
+            shift_id=o.shift_id, position_id=o.position_id, date=day(o.day_idx), extra=o.extra,
+        )
+        for o in sorted(result.overstaffed, key=lambda o: (o.day_idx, o.shift_id, o.position_id))
+    ]
+
+    # The rules the draft breaks for must_work marks, as the schedule check reports them
+    rule_breaks: List[schemas.ScheduleViolation] = []
+    if result.assignments:
+        check = check_schedule(
+            [
+                Placement(a.employee_id, a.shift_id, a.day_idx, a.position_id,
+                          *sent_hours.get((a.employee_id, a.day_idx, a.shift_id), (None, None)))
+                for a in result.assignments
+            ],
+            shifts=inputs.shifts,
+            demand=inputs.demand,
+            employee_positions=inputs.employee_positions,
+            weekly_constraints=inputs.weekly_constraints,
+            employee_settings=inputs.settings,
+            employee_states=inputs.states,
+            active_employee_ids=[e.id for e in inputs.employees if e.is_active],
+            num_days=num_days,
+            rules=inputs.rules,
+        )
+        for v in check.violations:
+            if v.by_must_work:
+                rule_breaks.append(_violation_adapter.validate_python(_issue_payload(v, start_date)))
+            elif frozen is None:
+                # The engine breaks a rule only for must_work marks (or around frozen cards)
+                logger.warning(f"Auto-assign draft for location {location_id} breaks {v.code} (employee {v.employee_id})")
 
     return schemas.AutoScheduleResponse(
         status=result.status,
@@ -460,6 +492,7 @@ def generate_weekly_schedule(
             for u in sorted(result.unfilled, key=lambda u: (u.day_idx, u.shift_id, u.position_id))
         ],
         warnings=warnings,
+        rule_breaks=rule_breaks,
     )
 
 
@@ -474,6 +507,7 @@ def _issue_payload(issue: CheckIssue, start_date: date) -> dict:
         "cells": [{"shift_id": s, "date": start_date + timedelta(days=d)} for s, d in issue.cells],
         "shift_ids": list(issue.shift_ids),
         "from_previous_week": issue.from_previous_week,
+        "by_must_work": issue.by_must_work,
     }
     if issue.day_idx is not None:
         payload["date"] = start_date + timedelta(days=issue.day_idx)

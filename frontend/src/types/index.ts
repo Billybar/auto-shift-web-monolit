@@ -648,12 +648,21 @@ export interface ImportConstraintsResult {
     imported_notes_count: number;
     // Employees found in the file that no employee in this location is linked to
     missing_employees: MissingExternalEmployee[];
+    // Linked employees the system has no mark at all for this week (often: they didn't submit)
+    no_constraints_employees: NoConstraintsEmployee[];
 }
 
 // An employee of the external system that no employee in the location is linked to
 export interface MissingExternalEmployee {
     external_id: string;
     // As the system shows it; null when the export has no name for them
+    name: string | null;
+}
+
+// An employee of the location that the import updated with an empty week
+export interface NoConstraintsEmployee {
+    employee_id: number;
+    // Their name, or the external system's when they have no login; null when neither is known
     name: string | null;
 }
 
@@ -684,17 +693,21 @@ export type AutoScheduleWarning =
     // Lowered only when the week couldn't meet it: by the smallest total, spread between the employees
     | { code: 'min_shifts_lowered'; employee_id: number; requested: number; applied: number }
     // The engine ran out of time before proving the lowered minimums are the smallest cut
-    | { code: 'min_shifts_cut_unproven' };
+    | { code: 'min_shifts_cut_unproven' }
+    // More employees with a "must work" on the slot than its demand: all are placed, `extra` above it
+    | { code: 'must_work_over_demand'; shift_id: number; position_id: number; date: string; extra: number };
 
 // Result of POST /api/assignments/auto-generate/{location_id} (weekly_schedule_service.generate_weekly_schedule)
 export interface AutoScheduleResult {
     status: 'OPTIMAL' | 'FEASIBLE' | 'FAILED';
-    // Why FAILED: the hard rules contradict each other, or the time ran out
+    // Why FAILED: the time ran out ('infeasible' is a guard: the rules give way to "must work" marks)
     failure_reason: 'infeasible' | 'time_limit' | null;
     penalty_score: number | null; // Total penalties; lower is better
     draft_assignments: Assignment[]; // Empty when FAILED
     unfilled_slots: UnfilledSlot[];
     warnings: AutoScheduleWarning[];
+    // The hard rules the draft breaks because "must work" marks win over them (by_must_work is set)
+    rule_breaks: ScheduleViolation[];
 }
 
 // A placement on the board: the employee's row in this shift and date
@@ -703,8 +716,9 @@ export interface ScheduleCell {
     date: string;
 }
 
-// Hard rules the engine never breaks, keyed on `code`. `cells`: the placements to mark (empty for weekly totals)
-export type ScheduleViolation = { employee_id: number; cells: ScheduleCell[] } & (
+// Hard rules, keyed on `code`. `cells`: the placements to mark (empty for weekly totals).
+// by_must_work: the employee's "must work" marks alone break it (auto-assign lets them win over the rule)
+export type ScheduleViolation = { employee_id: number; cells: ScheduleCell[]; by_must_work?: boolean } & (
     | { code: 'two_shifts_same_day'; date: string }
     // Negative when the shifts overlap; from_previous_week: counted from last week's last shift
     | { code: 'short_rest'; rest_minutes: number; from_previous_week: boolean }

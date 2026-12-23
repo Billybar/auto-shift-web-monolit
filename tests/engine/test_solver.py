@@ -32,11 +32,11 @@ def test_phase_two_keeps_phase_one_shortage():
 
 
 def test_status_failed_when_hard_rules_conflict():
-    """Two MUST_WORK on the same day break the one-shift-per-day rule."""
-    demand = {(1, 0): 1, (2, 0): 1}
+    """A MUST_WORK and a CANNOT_WORK on the same shift: the one contradiction the marks don't win."""
+    demand = {(1, 0): 1}
     constraints = [
         constraint(1, 0, [1], ConstraintType.MUST_WORK),
-        constraint(1, 0, [2], ConstraintType.MUST_WORK),
+        constraint(1, 0, [1], ConstraintType.CANNOT_WORK),
     ]
 
     result = solve([Employee(id=1, is_active=True)], SHIFTS, demand, constraints=constraints, num_days=1)
@@ -220,9 +220,9 @@ def _solve_with_total_cut_at_most(monkeypatch, cap, *args, **kwargs):
     """solve(), with the total of the minimums' cuts capped, to show a smaller cut is impossible."""
     original = ConstraintManager.relaxation_cost
 
-    def capped(self):
+    def capped(self, *args, **kwargs):
         self.model.Add(sum(self.min_shifts_slack.values()) <= cap)
-        return original(self)
+        return original(self, *args, **kwargs)
 
     monkeypatch.setattr(ConstraintManager, "relaxation_cost", capped)
     try:

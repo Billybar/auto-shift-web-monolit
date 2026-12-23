@@ -781,16 +781,14 @@ def test_four_shift_site_rest_rules():
     weights = LocationWeights(**{**QUIET, "rest_gap": 40})
 
     def evening_then(morning):
-        return solve(
-            _one_employee(), FOUR_SHIFTS, {(EVENING, 0): 1, (morning, 1): 1}, weights=weights,
-            constraints=_must_work((0, EVENING), (1, morning)), num_days=2,
-        )
+        return solve(_one_employee(), FOUR_SHIFTS, {(EVENING, 0): 1, (morning, 1): 1}, weights=weights, num_days=2)
 
     too_short = evening_then(M6)
     short = evening_then(M7)
 
-    assert too_short.status == "FAILED" and too_short.failure_reason == "infeasible"
-    assert short.status == "OPTIMAL" and short.penalty == 40
+    assert too_short.status == "OPTIMAL" and worked(too_short, 1) == 1
+    assert sum(u.missing for u in too_short.unfilled) == 1
+    assert short.status == "OPTIMAL" and worked(short, 1) == 2 and short.penalty == 40
 
 
 def test_category_limits_count_every_shift_of_the_category():
@@ -844,11 +842,10 @@ def test_after_midnight_shift_is_the_night_after_its_day():
     """
     shifts = [shift(1, "08:00", "16:00"), shift(2, "16:00", "00:00"), shift(3, "00:00", "08:00")]
 
-    result = solve(
-        _one_employee(), shifts, {(3, 0): 1, (1, 1): 1}, constraints=_must_work((0, 3), (1, 1)), num_days=2,
-    )
+    result = solve(_one_employee(), shifts, {(3, 0): 1, (1, 1): 1}, num_days=2)
 
-    assert result.status == "FAILED" and result.failure_reason == "infeasible"
+    assert result.status == "OPTIMAL"
+    assert worked(result, 1) == 1 and sum(u.missing for u in result.unfilled) == 1
 
 
 def test_night_carryover_counts_both_windows():
@@ -1057,13 +1054,23 @@ def test_history_rest_runs_from_the_end_of_last_weeks_shift():
     states = {1: EmployeeHistoricalState(employee_id=1, last_shift_end=-60)}
 
     def sunday(morning):
-        return solve(
-            _one_employee(), FOUR_SHIFTS, {(morning, 0): 1}, weights=weights, states=states,
-            constraints=_must_work((0, morning)), num_days=1,
-        )
+        return solve(_one_employee(), FOUR_SHIFTS, {(morning, 0): 1}, weights=weights, states=states, num_days=1)
 
     too_short = sunday(M6)
     short = sunday(M7)
 
-    assert too_short.status == "FAILED" and too_short.failure_reason == "infeasible"
-    assert short.status == "OPTIMAL" and short.penalty == 40
+    assert too_short.status == "OPTIMAL" and too_short.assignments == []
+    assert short.status == "OPTIMAL" and worked(short, 1) == 1 and short.penalty == 40
+
+
+def test_a_streak_of_seven_last_week_keeps_the_first_day_off():
+    """Last week already broke the streak (a frozen or hand-edited week): the run isn't made longer."""
+    states = {1: EmployeeHistoricalState(employee_id=1, history_streak=7)}
+
+    result = solve(
+        _one_employee(), [shift(1, "07:00", "15:00")], {(1, d): 1 for d in range(3)},
+        weights=LocationWeights(**QUIET), states=states, num_days=3,
+    )
+
+    assert result.status == "OPTIMAL"
+    assert {a.day_idx for a in result.assignments} == {1, 2}

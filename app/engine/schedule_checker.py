@@ -9,6 +9,10 @@ auto-assign produced.
 
 The weekly minimum is a flexible rule: the engine lowers it when the week can't meet it, so a
 shortfall against the requested minimum goes to `warnings`, not `violations`.
+
+must_work marks win over the hard rules in the engine. A broken rule is still a violation, but one
+the must_work marks alone explain (every shift involved is a mark cell, as in ConstraintManager) is
+tagged by_must_work. So every violation in an auto-assign draft without a freeze is tagged.
 """
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -49,6 +53,8 @@ class CheckIssue:
     # short_rest: counted from the employee's last shift of the previous week;
     # work_streak: the run began in the previous week
     from_previous_week: bool = False
+    # The employee's must_work marks alone break the rule (the engine lets them win over it)
+    by_must_work: bool = False
 
 
 @dataclass
@@ -56,6 +62,11 @@ class CheckResult:
     violations: List[CheckIssue] = field(default_factory=list)
     # Not broken rules, but worth a look: weekly minimums the week falls short of
     warnings: List[CheckIssue] = field(default_factory=list)
+
+
+def _all_marked(cells: Iterable[Tuple[int, int]], marked: Set[Tuple[int, int]]) -> bool:
+    """True when every (shift_id, day_idx) is in `marked`, the employee's must_work (day_idx, shift_id)."""
+    return all((d, s) in marked for s, d in cells)
 
 
 def _sort_key(issue: CheckIssue) -> Tuple[int, int, str]:
@@ -90,6 +101,18 @@ def check_schedule(
     weekend = shift_timing.weekend_cells(timings, num_days) if rules.limit_weekend_streak else frozenset()
     result = CheckResult()
     violations = result.violations
+    weekly_constraints = list(weekly_constraints)
+    active = set(active_employee_ids)
+
+    # employee_id -> (day_idx, shift_id) of the must_work marks the engine keeps: the shifts of the
+    # mark that need one of the employee's roles
+    marked: Dict[int, Set[Tuple[int, int]]] = {}
+    for c in weekly_constraints:
+        if c.type != ConstraintType.MUST_WORK or c.employee_id not in active:
+            continue
+        for s in c.shift_ids:
+            if s in timings and is_eligible(demand, employee_positions, c.employee_id, c.day_idx, s):
+                marked.setdefault(c.employee_id, set()).add((c.day_idx, s))
 
     by_employee: Dict[int, List[Placement]] = {}
     for p in placements:
@@ -99,6 +122,7 @@ def check_schedule(
         rows.sort(key=lambda p: (p.day_idx, timings[p.shift_id].start))
         state = employee_states.get(emp_id)
         settings = employee_settings.get(emp_id)
+        mine = marked.get(emp_id, set())
 
         # At most one shift per work day, or 2 for an employee whose double_shift_pref allows it
         pref = getattr(settings, 'double_shift_pref', None)
@@ -109,8 +133,9 @@ def check_schedule(
             by_day.setdefault(p.day_idx, []).append(p)
         for d, same_day in sorted(by_day.items()):
             if len(same_day) > daily_limit:
+                cells = tuple((p.shift_id, d) for p in same_day)
                 violations.append(CheckIssue(
-                    'two_shifts_same_day', emp_id, cells=tuple((p.shift_id, d) for p in same_day), day_idx=d,
+                    'two_shifts_same_day', emp_id, cells=cells, day_idx=d, by_must_work=_all_marked(cells, mine),
                 ))
 
         # Rest between shifts, with each row's own hours: on different days, and on the same day for an
@@ -124,9 +149,9 @@ def check_schedule(
                     continue
                 rest = (second.day_idx - first.day_idx) * shift_timing.MINUTES_PER_DAY + second_start - first_end
                 if rest < shift_timing.MIN_REST:
+                    cells = ((first.shift_id, first.day_idx), (second.shift_id, second.day_idx))
                     violations.append(CheckIssue(
-                        'short_rest', emp_id,
-                        cells=((first.shift_id, first.day_idx), (second.shift_id, second.day_idx)), rest_minutes=rest,
+                        'short_rest', emp_id, cells=cells, rest_minutes=rest, by_must_work=_all_marked(cells, mine),
                     ))
 
         # The same across the week boundary
@@ -134,9 +159,10 @@ def check_schedule(
             for p, start, _ in spans:
                 rest = p.day_idx * shift_timing.MINUTES_PER_DAY + start - state.last_shift_end
                 if rest < shift_timing.MIN_REST:
+                    cells = ((p.shift_id, p.day_idx),)
                     violations.append(CheckIssue(
-                        'short_rest', emp_id,
-                        cells=((p.shift_id, p.day_idx),), rest_minutes=rest, from_previous_week=True,
+                        'short_rest', emp_id, cells=cells, rest_minutes=rest, from_previous_week=True,
+                        by_must_work=_all_marked(cells, mine),
                     ))
 
         # Days in a row, counting the streak at the end of the previous week when the rules say so
@@ -150,10 +176,15 @@ def check_schedule(
                 run_start = d - run
                 # Mark the days past the limit
                 over = range(max(run_start + shift_timing.MAX_WORK_STREAK, 0), d)
+                # The marks explain it when every day of the run inside the week has a marked shift
+                marked_days = all(
+                    any((p.day_idx, p.shift_id) in mine for p in by_day[day]) for day in range(max(run_start, 0), d)
+                )
                 violations.append(CheckIssue(
                     'work_streak', emp_id,
                     cells=tuple((p.shift_id, day) for day in over for p in by_day[day]),
                     days=run, limit=shift_timing.MAX_WORK_STREAK, from_previous_week=run_start < 0,
+                    by_must_work=marked_days,
                 ))
             run = 0
 
@@ -162,15 +193,19 @@ def check_schedule(
         if weekend and weekend_streak_reached(state, rules):
             on_weekend = [p for p in rows if (p.day_idx, p.shift_id) in weekend]
             if on_weekend:
+                cells = tuple((p.shift_id, p.day_idx) for p in on_weekend)
                 violations.append(CheckIssue(
-                    'weekend_streak', emp_id, cells=tuple((p.shift_id, p.day_idx) for p in on_weekend),
+                    'weekend_streak', emp_id, cells=cells,
                     count=state.weekend_streak + 1, limit=shift_timing.MAX_WEEKEND_STREAK,
+                    by_must_work=_all_marked(cells, mine),
                 ))
 
-        # Weekly maximum
+        # Weekly maximum; the marks explain it when the marked shifts alone are more than it
         if settings is not None and len(rows) > settings.max_shifts_per_week:
+            marked_count = sum((p.day_idx, p.shift_id) in mine for p in rows)
             violations.append(CheckIssue(
                 'max_shifts', emp_id, count=len(rows), limit=settings.max_shifts_per_week,
+                by_must_work=marked_count > settings.max_shifts_per_week,
             ))
 
         # Roles: an employee fills only a role they hold
@@ -184,7 +219,6 @@ def check_schedule(
 
     # Employee requests: blocks always count; a must_work counts as the engine reads it
     placed = {(p.employee_id, p.day_idx, p.shift_id) for rows in by_employee.values() for p in rows}
-    active = set(active_employee_ids)
     for c in weekly_constraints:
         emp_id, d, group = c.employee_id, c.day_idx, [s for s in c.shift_ids if s in timings]
         if not group:

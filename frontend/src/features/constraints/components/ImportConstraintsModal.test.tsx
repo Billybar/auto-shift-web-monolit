@@ -18,7 +18,7 @@ vi.mock('@/api/externalAccounts');
 
 const WEEK = '2026-11-01';
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees: [],
+    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees: [], no_constraints_employees: [],
 };
 
 const htmlFile = () => new File(['<html></html>'], 'x.html', { type: 'text/html' });
@@ -140,6 +140,26 @@ describe('ImportConstraintsModal', () => {
         const [, footerClose] = screen.getAllByRole('button', { name: 'סגירה' });
         await user.click(footerClose);
         expect(onClose).toHaveBeenCalledOnce();
+    });
+
+    it('lists the employees who came in with no constraint at all', async () => {
+        vi.mocked(importConstraintsFromHtml).mockResolvedValue({
+            ...CLEAN,
+            no_constraints_employees: [{ employee_id: 7, name: 'דנה כהן' }, { employee_id: 8, name: null }],
+        });
+        const { user, onClose } = await renderModal();
+
+        await importFile(user);
+
+        // Everyone was linked, so the import isn't partial, but the dialog stays open to name them
+        expect(await screen.findByText('האילוצים יובאו')).toBeInTheDocument();
+        const info = screen.getByText('2 עובדים ללא אילוצים בשבוע זה').closest('[role="status"]') as HTMLElement;
+        expect(within(info).getByText('דנה כהן')).toBeInTheDocument();
+        expect(within(info).getByText('עובד #8')).toBeInTheDocument();
+        expect(info).toHaveTextContent('לא סומן להם אף אילוץ ב-Mishmarot');
+        expect(screen.queryByText('לא נמצאו עובדים בקובץ')).not.toBeInTheDocument();
+        expect(notify.success).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
     });
 
     it('says when nobody in the file was found', async () => {

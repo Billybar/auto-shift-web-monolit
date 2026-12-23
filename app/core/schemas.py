@@ -597,23 +597,21 @@ class MinShiftsCutUnprovenWarning(BaseModel):
     """The engine ran out of time before proving that the lowered minimums are the smallest cut possible."""
     code: Literal["min_shifts_cut_unproven"] = "min_shifts_cut_unproven"
 
+class MustWorkOverDemandWarning(BaseModel):
+    """A role slot staffed `extra` people above its demand, because more employees have a MUST_WORK on it."""
+    code: Literal["must_work_over_demand"] = "must_work_over_demand"
+    shift_id: int
+    position_id: int
+    date: date
+    extra: int
+
 AutoScheduleWarning = Annotated[
     Union[
         EmployeeSkippedWarning, MustWorkIgnoredWarning, MustWorkFrozenWarning, MinShiftsLoweredWarning,
-        MinShiftsCutUnprovenWarning,
+        MinShiftsCutUnprovenWarning, MustWorkOverDemandWarning,
     ],
     Field(discriminator="code"),
 ]
-
-class AutoScheduleResponse(BaseModel):
-    status: Literal["OPTIMAL", "FEASIBLE", "FAILED"]
-    # Set when FAILED: 'infeasible' (the hard rules contradict each other) or 'time_limit'
-    failure_reason: Optional[Literal["infeasible", "time_limit"]] = None
-    # Total penalty of the draft (lower is better); None when FAILED
-    penalty_score: Optional[int] = None
-    draft_assignments: List[DraftAssignment] = []
-    unfilled_slots: List[UnfilledSlot] = []
-    warnings: List[AutoScheduleWarning] = []
 
 # =======================
 # Schedule check (the board against the engine's rules)
@@ -628,18 +626,22 @@ class _ScheduleIssue(BaseModel):
     # The placements to mark on the board; empty for weekly totals and missed requests
     cells: List[ScheduleCell] = []
 
-class TwoShiftsSameDayViolation(_ScheduleIssue):
+class _RuleViolation(_ScheduleIssue):
+    # The employee's MUST_WORK marks alone break the rule: auto-assign lets them win over it
+    by_must_work: bool = False
+
+class TwoShiftsSameDayViolation(_RuleViolation):
     code: Literal["two_shifts_same_day"] = "two_shifts_same_day"
     date: date
 
-class ShortRestViolation(_ScheduleIssue):
+class ShortRestViolation(_RuleViolation):
     """Less than the minimum rest (7:45) between two shifts; negative when they overlap."""
     code: Literal["short_rest"] = "short_rest"
     rest_minutes: int
     # Counted from the employee's last shift of the previous week (cells then holds one placement)
     from_previous_week: bool = False
 
-class WorkStreakViolation(_ScheduleIssue):
+class WorkStreakViolation(_RuleViolation):
     """More days in a row than the limit; cells: the days past it. Counts the end of the previous week
     unless the location's work_streak_scope is 'week'."""
     code: Literal["work_streak"] = "work_streak"
@@ -648,30 +650,30 @@ class WorkStreakViolation(_ScheduleIssue):
     # The run began in the previous week (only possible with work_streak_scope 'rolling')
     from_previous_week: bool = False
 
-class WeekendStreakViolation(_ScheduleIssue):
+class WeekendStreakViolation(_RuleViolation):
     """Weekend shifts that make more weekends in a row than the limit (the location's limit_weekend_streak);
     cells: this week's weekend shifts; count: the weekends in a row, the previous ones included."""
     code: Literal["weekend_streak"] = "weekend_streak"
     count: int
     limit: int
 
-class CannotWorkViolation(_ScheduleIssue):
+class CannotWorkViolation(_RuleViolation):
     code: Literal["cannot_work"] = "cannot_work"
     shift_id: int
     date: date
 
-class MustWorkMissedViolation(_ScheduleIssue):
+class MustWorkMissedViolation(_RuleViolation):
     """No shift of a MUST_WORK board row (shift_ids: its shifts)."""
     code: Literal["must_work_missed"] = "must_work_missed"
     shift_ids: List[int]
     date: date
 
-class MaxShiftsViolation(_ScheduleIssue):
+class MaxShiftsViolation(_RuleViolation):
     code: Literal["max_shifts"] = "max_shifts"
     count: int
     limit: int
 
-class PositionNotHeldViolation(_ScheduleIssue):
+class PositionNotHeldViolation(_RuleViolation):
     code: Literal["position_not_held"] = "position_not_held"
     position_id: int
     shift_id: int
@@ -684,6 +686,19 @@ ScheduleViolation = Annotated[
     ],
     Field(discriminator="code"),
 ]
+
+class AutoScheduleResponse(BaseModel):
+    status: Literal["OPTIMAL", "FEASIBLE", "FAILED"]
+    # Set when FAILED: 'time_limit', or 'infeasible' (the hard rules contradict each other; a guard:
+    # the rules give way to MUST_WORK marks and a freeze has slack)
+    failure_reason: Optional[Literal["infeasible", "time_limit"]] = None
+    # Total penalty of the draft (lower is better); None when FAILED
+    penalty_score: Optional[int] = None
+    draft_assignments: List[DraftAssignment] = []
+    unfilled_slots: List[UnfilledSlot] = []
+    warnings: List[AutoScheduleWarning] = []
+    # The hard rules the draft breaks because MUST_WORK marks win over them (by_must_work is set)
+    rule_breaks: List[ScheduleViolation] = []
 
 class MinShiftsWarning(_ScheduleIssue):
     """
@@ -777,6 +792,12 @@ class MissingExternalEmployee(BaseModel):
     # As the system shows it; None when the export has no name for them
     name: Optional[str] = None
 
+class NoConstraintsEmployee(BaseModel):
+    """An employee of the location that the import updated with an empty week (no mark at all)."""
+    employee_id: int
+    # The employee's name, or the external system's when they have no login; None when neither is known
+    name: Optional[str] = None
+
 class ImportConstraintsResponse(BaseModel):
     """Outcome of a constraints import from an external system's export."""
     status: Literal["success"]
@@ -786,6 +807,8 @@ class ImportConstraintsResponse(BaseModel):
     imported_notes_count: int
     # Employees found in the file that no employee in this location is linked to
     missing_employees: List[MissingExternalEmployee]
+    # Linked employees the system has no mark at all for this week (often: they didn't submit)
+    no_constraints_employees: List[NoConstraintsEmployee]
 
 class ImportSyncRequest(BaseModel):
     """Syncs one week of constraints from an external system, with the user's saved login."""

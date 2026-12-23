@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, List, Optional, Tuple
 
 from app.core import shift_timing
-from app.core.models import Employee, WeeklyConstraint, ShiftDefinition
+from app.core.models import Employee, User, WeeklyConstraint, ShiftDefinition
 from app.core.enums import ConstraintType, ConstraintSource, ErrorCode, ShiftCategory
 from app.core.errors import AppError
 from app.services import default_constraints_service
@@ -223,36 +223,39 @@ def import_parsed_constraints(
     matches each external employee ID to an employee of the location and replaces their week.
     `parsed_data` maps external ID -> [(day_index, shift_slot[, constraint_type])]; `parsed_notes`, when
     given, maps external ID -> weekly note; `external_names` maps external ID -> the name the system
-    shows, to name the unmatched employees in the result. Flushes; the caller commits. Returns the import result.
+    shows, to name the unmatched employees in the result. Matched employees with no marks at all are
+    listed as `no_constraints_employees`. Flushes; the caller commits. Returns the import result.
     """
-    # 2. Fetch external-to-internal ID mapping based on the source
-    ext_to_internal_map = {}
-
+    # 2. Fetch external-to-internal ID mapping based on the source, with each employee's name
+    # (from their login, when they have one) to name the employees without constraints
     if source == ConstraintSource.YALAM:
-        # Fetch only employees in this location who have a yalam_id
-        records = db.execute(
-            select(Employee.yalam_id, Employee.id).where(
-                Employee.location_id == location_id,
-                Employee.yalam_id.isnot(None),
-            )
-        ).all()
-
-        # Create a dictionary: {"111031": 15, "111172": 16}
-        ext_to_internal_map = {row.yalam_id: row.id for row in records}
-
+        external_id_column = Employee.yalam_id
     elif source == ConstraintSource.MISHMAROT:
-        # Fetch only employees in this location who have a mishmarot_id
+        external_id_column = Employee.mishmarot_id
+    else:
+        external_id_column = None
+
+    ext_to_internal_map: Dict[str, int] = {}
+    name_by_internal: Dict[int, str] = {}
+    if external_id_column is not None:
+        # Only employees in this location who have an ID in that system
         records = db.execute(
-            select(Employee.mishmarot_id, Employee.id).where(
-                Employee.location_id == location_id,
-                Employee.mishmarot_id.isnot(None),
-            )
+            select(external_id_column.label("external_id"), Employee.id, User.first_name, User.last_name)
+            .outerjoin(User, User.employee_id == Employee.id)
+            .where(Employee.location_id == location_id, external_id_column.isnot(None))
         ).all()
 
-        ext_to_internal_map = {row.mishmarot_id: row.id for row in records}
+        # e.g. {"111031": 15, "111172": 16}
+        ext_to_internal_map = {row.external_id: row.id for row in records}
+        for row in records:
+            full_name = f"{row.first_name or ''} {row.last_name or ''}".strip()
+            if full_name:
+                name_by_internal[row.id] = full_name
 
     valid_constraints = {}
     missing_employees = []
+    no_constraints_employees = []
+    external_names = external_names or {}
 
     # 3. Cross-reference parsed external IDs with the mapping
     for ext_id, constraints in parsed_data.items():
@@ -260,6 +263,12 @@ def import_parsed_constraints(
             # We found the external ID! Get the real internal DB ID.
             internal_id = ext_to_internal_map[ext_id]
             valid_constraints[internal_id] = constraints
+            # Nothing marked in the system for the week: often an employee who didn't submit
+            if not constraints:
+                no_constraints_employees.append({
+                    "employee_id": internal_id,
+                    "name": name_by_internal.get(internal_id) or external_names.get(ext_id),
+                })
         else:
             missing_employees.append(ext_id)
 
@@ -287,7 +296,8 @@ def import_parsed_constraints(
     # Log successful completion
     logger.info(
         f"Constraints import finished successfully. Processed {len(valid_constraints)} employees, "
-        f"imported {imported_notes_count} weekly notes.")
+        f"imported {imported_notes_count} weekly notes, "
+        f"{len(no_constraints_employees)} employees without any constraint.")
 
     return {
         "status": "success",
@@ -295,6 +305,9 @@ def import_parsed_constraints(
         "processed_employees_count": len(valid_constraints),
         "imported_notes_count": imported_notes_count,
         "missing_employees": [
-            {"external_id": ext_id, "name": (external_names or {}).get(ext_id)} for ext_id in missing_employees
+            {"external_id": ext_id, "name": external_names.get(ext_id)} for ext_id in missing_employees
         ],
+        "no_constraints_employees": sorted(
+            no_constraints_employees, key=lambda emp: (emp["name"] is None, emp["name"] or "", emp["employee_id"])
+        ),
     }

@@ -6,8 +6,8 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 from ortools.sat.python import cp_model
 
 from app.core.enums import ConstraintType
-from app.engine.constraints_manager import ConstraintManager, weekly_target
-from app.engine.coverage import CoverageModel, EngineShortage
+from app.engine.constraints_manager import ConstraintManager, mark_cells, weekly_target
+from app.engine.coverage import CoverageModel, EngineOverstaff, EngineShortage
 from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput, WeeklyConstraintInput
 from app.engine.weights import resolve_weights
 
@@ -53,7 +53,8 @@ class SolveResult:
     unfilled: List[EngineShortage] = field(default_factory=list)
     # Total penalty of the returned schedule (lower is better); None when FAILED
     penalty: Optional[int] = None
-    # Why FAILED: 'infeasible' (the hard rules contradict each other) or 'time_limit'
+    # Why FAILED: 'time_limit', or 'infeasible' (the hard rules contradict each other: a guard,
+    # since every rule gives way to the must_work marks and a freeze has slack)
     failure_reason: Optional[str] = None
     skipped_employee_ids: List[int] = field(default_factory=list)
     # Dropped because the employee holds no role any of the request's shifts needs that day
@@ -63,6 +64,8 @@ class SolveResult:
     lowered_min_shifts: List[LoweredMinShifts] = field(default_factory=list)
     # False when phase 1 ran out of time before proving that lowered_min_shifts is the smallest cut
     min_shifts_cut_proven: bool = True
+    # Role slots staffed above their demand, for must_work marks
+    overstaffed: List[EngineOverstaff] = field(default_factory=list)
 
 
 class ShiftOptimizer:
@@ -73,11 +76,17 @@ class ShiftOptimizer:
     penalties grow: phase 1 minimizes the number of unfilled role slots (S1); phase 2 keeps
     Σshort ≤ S1 and minimizes the penalties, starting from phase 1's solution.
 
+    must_work marks win over the hard rules and the demand: where the marks alone clash with a rule
+    (two marked shifts too close, more marks than the maximum, ...) the rule gives way, and a shift
+    with more marked people than its demand is staffed above it (SolveResult.overstaffed). The
+    schedule check reports those breaks, tagged by_must_work.
+
     The weekly minimums are a last resort: they may be missed, but phase 1 minimizes the misses
-    (ConstraintManager.relaxation_cost) before the unfilled slots, and phase 2 keeps them there. So
-    a minimum is lowered only when the week can't meet it, by the smallest total, spread evenly.
-    With a freeze, the frozen parts are fixed and the rest is solved around them; must_work marks
-    may then be missed the same way. A run with a freeze is never infeasible.
+    (ConstraintManager.relaxation_cost, which also counts the rule breaks, above the minimums)
+    before the unfilled slots, and phase 2 keeps them there. So a minimum is lowered only when the
+    week can't meet it, by the smallest total, spread evenly. With a freeze, the frozen parts are
+    fixed and the rest is solved around them; must_work marks may then be missed, above everything
+    else in the cost. So no run is infeasible: only the time limit can fail one.
     """
 
     def __init__(
@@ -146,10 +155,17 @@ class ShiftOptimizer:
 
         constraints: List[WeeklyConstraintInput] = []
         ignored: List[IgnoredMustWork] = []
+        # Every must_work mark over the shifts the employee can fill (those a frozen card meets
+        # included): where these alone break a hard rule, the rule gives way
+        marks: List[WeeklyConstraintInput] = []
         for c in self.weekly_constraints:
             emp_id, day_idx, shift_ids = c.employee_id, c.day_idx, c.shift_ids
             if emp_id not in staffable_ids or not shift_ids:
                 continue
+            if c.type == ConstraintType.MUST_WORK:
+                mark_shift_ids = tuple(s for s in shift_ids if self._eligible(emp_id, day_idx, s))
+                if mark_shift_ids:
+                    marks.append(replace(c, shift_ids=mark_shift_ids))
             # Frozen cards stay whatever the marks say: one that meets a mark settles it, and a block
             # covers only the mark's other shifts
             open_shift_ids = tuple(s for s in shift_ids if (emp_id, day_idx, s) not in freeze.cards)
@@ -185,10 +201,11 @@ class ShiftOptimizer:
         coverage = CoverageModel(
             model, shift_vars, staffable_ids, [s.id for s in self.shifts],
             self.demand, self.employee_positions, self.num_days, freeze=freeze,
+            mark_cells=mark_cells(marks),
         )
         manager = ConstraintManager(
             model, shift_vars, staffable, self.shifts, self.weights,
-            num_days=self.num_days, freeze=self.freeze, rules=self.rules,
+            num_days=self.num_days, freeze=self.freeze, rules=self.rules, must_work_marks=marks,
         )
         penalty_terms = manager.apply_all_constraints(employee_settings, employee_states, constraints)
         resolved = resolve_weights(self.weights)
@@ -204,7 +221,7 @@ class ShiftOptimizer:
         )
         penalty = sum(penalty_terms)
         total_short = coverage.total_shortage()
-        relaxation = manager.relaxation_cost()
+        relaxation = manager.relaxation_cost(extra_breaks=list(coverage.overstaff.values()))
         # One unit of relaxation weighs more than every slot together
         relaxation_weight = sum(self.demand.values()) + 1
 
@@ -213,6 +230,7 @@ class ShiftOptimizer:
         def read_solution(solver: cp_model.CpSolver) -> None:
             """Puts the schedule, the lowered minimums and the missed must_work marks in the result."""
             result.assignments, result.unfilled = coverage.extract(solver)
+            result.overstaffed = coverage.extract_overstaff(solver)
             result.lowered_min_shifts = [
                 LoweredMinShifts(emp_id, requested, requested - solver.value(slack))
                 for emp_id, slack in manager.min_shifts_slack.items() if solver.value(slack)
@@ -225,7 +243,8 @@ class ShiftOptimizer:
 
         started = time.monotonic()
 
-        # --- Phase 1: miss as few minimums as possible, then fill as many role slots as possible ---
+        # --- Phase 1: give up as little as possible (marks, rule breaks, minimums), then fill as many
+        # role slots as possible ---
         model.minimize(relaxation * relaxation_weight + total_short)
         phase1 = self._new_solver(self.max_time_seconds / 2)
         status1 = phase1.solve(model)

@@ -274,6 +274,7 @@ def test_weekend_streak_flagged_even_with_a_must_work_mark():
     result = check([at(MORNING, SAT)], states=_weekend_state(3), constraints=constraints, rules=WEEKEND_RULE)
 
     assert codes(result.violations) == ["weekend_streak"]
+    assert result.violations[0].by_must_work
 
 
 def test_weekend_rule_doesnt_lower_the_minimum_the_warning_reports():
@@ -387,6 +388,107 @@ def test_nights_in_a_row_are_not_checked():
     assert result.violations == []
 
 
+# --- Breaks the must_work marks alone explain are tagged by_must_work ---
+
+def _musts(*day_shifts, employee_id=1):
+    return [constraint(employee_id, d, [s], ConstraintType.MUST_WORK) for d, s in day_shifts]
+
+
+def _tags(result):
+    return [(v.code, v.by_must_work) for v in result.violations]
+
+
+def test_two_marked_shifts_on_one_day_are_tagged():
+    placements = [at(MORNING, 2), at(NIGHT, 2)]
+
+    assert _tags(check(placements, constraints=_musts((2, MORNING), (2, NIGHT)))) == [("two_shifts_same_day", True)]
+    assert _tags(check(placements, constraints=_musts((2, MORNING)))) == [("two_shifts_same_day", False)]
+
+
+def test_short_rest_between_two_marks_is_tagged():
+    placements = [at(NIGHT, 0), at(MORNING, 1)]
+
+    assert _tags(check(placements, constraints=_musts((0, NIGHT), (1, MORNING)))) == [("short_rest", True)]
+    assert _tags(check(placements, constraints=_musts((0, NIGHT)))) == [("short_rest", False)]
+
+
+def test_short_rest_after_last_week_on_a_mark_is_tagged():
+    states = {1: EmployeeHistoricalState(employee_id=1, last_shift_end=7 * 60)}
+
+    assert _tags(check([at(MORNING, 0)], states=states, constraints=_musts((0, MORNING)))) == [("short_rest", True)]
+    assert _tags(check([at(MORNING, 0)], states=states)) == [("short_rest", False)]
+
+
+def test_a_mark_of_a_row_counts_for_every_shift_of_the_row():
+    """The mark is "one of the row's shifts", so whichever of them is worked is a mark cell."""
+    constraints = [constraint(1, 1, [MORNING, EVENING], ConstraintType.MUST_WORK), *_musts((0, NIGHT))]
+
+    assert _tags(check([at(NIGHT, 0), at(MORNING, 1)], constraints=constraints)) == [("short_rest", True)]
+
+
+def test_work_streak_of_marked_days_is_tagged():
+    marks = _musts(*[(d, MORNING) for d in range(7)])
+    placements = [at(MORNING, d) for d in range(7)]
+
+    assert _tags(check(placements, constraints=marks)) == [("work_streak", True)]
+    assert _tags(check(placements, constraints=marks[1:])) == [("work_streak", False)]
+
+
+def test_work_streak_from_last_week_is_tagged_when_this_weeks_days_are_marked():
+    states = {1: EmployeeHistoricalState(employee_id=1, history_streak=4)}
+    placements = [at(MORNING, d) for d in range(3)]
+
+    result = check(placements, states=states, constraints=_musts(*[(d, MORNING) for d in range(3)]))
+
+    assert _tags(result) == [("work_streak", True)]
+    assert result.violations[0].from_previous_week
+
+
+def test_weekend_streak_on_marked_shifts_is_tagged():
+    marks = _musts((FRI, EVENING), (SAT, MORNING))
+    placements = [at(EVENING, FRI), at(MORNING, SAT)]
+
+    assert _tags(check(placements, states=_weekend_state(3), constraints=marks, rules=WEEKEND_RULE)) == [
+        ("weekend_streak", True),
+    ]
+    assert _tags(check(placements, states=_weekend_state(3), constraints=marks[:1], rules=WEEKEND_RULE)) == [
+        ("weekend_streak", False),
+    ]
+
+
+def test_max_shifts_is_tagged_when_the_marks_alone_are_over_it():
+    settings = {1: EmployeeSettings(employee_id=1, min_shifts_per_week=0, max_shifts_per_week=2)}
+    placements = [at(MORNING, d) for d in range(3)]
+
+    marks = _musts(*[(d, MORNING) for d in range(3)])
+    assert _tags(check(placements, settings=settings, constraints=marks)) == [("max_shifts", True)]
+    assert _tags(check(placements, settings=settings, constraints=marks[:2])) == [("max_shifts", False)]
+
+
+def test_marks_never_tag_blocks_roles_or_another_employees_breaks():
+    constraints = [
+        *_musts((0, MORNING), (0, NIGHT), employee_id=2),
+        constraint(1, 3, [EVENING], ConstraintType.CANNOT_WORK),
+        *_musts((3, EVENING)),
+    ]
+    placements = [at(MORNING, 0), at(NIGHT, 0), at(EVENING, 3)]
+
+    result = check(placements, constraints=constraints, active=(1, 2))
+
+    assert [(v.code, v.by_must_work) for v in result.violations if v.employee_id == 1] == [
+        ("two_shifts_same_day", False), ("cannot_work", False),
+    ]
+
+
+def test_a_mark_with_no_eligible_role_doesnt_tag():
+    """The engine drops such a mark, so it can't explain a break either."""
+    demand = {key: req for key, req in DEMAND.items() if key[:2] != (NIGHT, 2)}
+
+    result = check([at(MORNING, 2), at(NIGHT, 2)], constraints=_musts((2, MORNING), (2, NIGHT)), demand=demand)
+
+    assert _tags(result) == [("two_shifts_same_day", False)]
+
+
 # --- Drift: whatever the engine produces passes the checker ---
 
 def _engine_week_passes(employees, *, settings=None, states=None, constraints=None, demand=None, rules=None):
@@ -413,12 +515,13 @@ def _engine_week_passes(employees, *, settings=None, states=None, constraints=No
         active_employee_ids=[e.id for e in employees],
         rules=rules,
     )
-    assert checked.violations == []
+    # The engine breaks a rule only for must_work marks, and the checker tags exactly those breaks
+    assert [v for v in checked.violations if not v.by_must_work] == []
     # The minimums the checker finds short are exactly the ones the engine lowered
     assert sorted((w.employee_id, w.count, w.limit) for w in checked.warnings) == sorted(
         (m.employee_id, m.applied, m.requested) for m in result.lowered_min_shifts
     )
-    return result
+    return result, checked
 
 
 def test_engine_output_passes_with_history():
@@ -469,6 +572,28 @@ def test_engine_output_passes_when_minimums_are_cut():
     settings = {i: EmployeeSettings(employee_id=i, min_shifts_per_week=6, max_shifts_per_week=7) for i in (1, 2)}
     demand = {(MORNING, d): 1 for d in range(7)}
 
-    result = _engine_week_passes(employees, settings=settings, demand=demand)
+    result, _ = _engine_week_passes(employees, settings=settings, demand=demand)
 
     assert sorted(m.applied for m in result.lowered_min_shifts) == [3, 4]
+
+
+def test_engine_output_passes_with_clashing_marks():
+    """Marks that break the rules: the draft keeps them, and the checker tags every break."""
+    employees = [Employee(id=i, is_active=True) for i in range(1, 5)]
+    settings = {2: EmployeeSettings(employee_id=2, min_shifts_per_week=0, max_shifts_per_week=2)}
+    states = {
+        3: EmployeeHistoricalState(employee_id=3, history_streak=5, last_shift_end=7 * 60, weekend_streak=3),
+    }
+    constraints = [
+        *_musts((0, NIGHT), (1, MORNING), (2, MORNING), (2, NIGHT)),
+        *_musts((0, EVENING), (3, EVENING), (5, EVENING), employee_id=2),
+        *_musts((0, MORNING), (1, MORNING), (FRI, EVENING), employee_id=3),
+    ]
+
+    _, checked = _engine_week_passes(
+        employees, settings=settings, states=states, constraints=constraints, rules=WEEKEND_RULE,
+    )
+
+    assert sorted(v.code for v in checked.violations) == [
+        "max_shifts", "short_rest", "short_rest", "two_shifts_same_day", "weekend_streak", "work_streak",
+    ]

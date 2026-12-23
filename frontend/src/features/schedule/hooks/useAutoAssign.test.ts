@@ -5,7 +5,7 @@ import { generateAutoSchedule } from '@/api/assignments';
 import { notify } from '@/lib/notify';
 import type { AutoScheduleFreeze, AutoScheduleResult, ShiftDayDemand } from '@/types';
 import type { NameLookups } from './scheduleLabels';
-import { INFEASIBLE_CAUSES, useAutoAssign } from './useAutoAssign';
+import { useAutoAssign } from './useAutoAssign';
 
 vi.mock('@/api/assignments', () => ({ generateAutoSchedule: vi.fn() }));
 
@@ -27,6 +27,7 @@ const engineResult = (overrides: Partial<AutoScheduleResult> = {}): AutoSchedule
     draft_assignments: DRAFT,
     unfilled_slots: [],
     warnings: [],
+    rule_breaks: [],
     ...overrides,
 });
 
@@ -122,7 +123,31 @@ describe('useAutoAssign', () => {
         await act(() => result.current.run());
 
         expect(onDraft).not.toHaveBeenCalled();
-        expect(result.current.issue).toMatchObject({ variant: 'error', items: INFEASIBLE_CAUSES });
+        expect(result.current.issue).toEqual({
+            variant: 'error',
+            title: 'לא נמצא שיבוץ אפשרי',
+            message: 'המערכת לא מצאה שיבוץ. נסה שוב, ואם זה חוזר פנה לתמיכה.',
+        });
+    });
+
+    it('lists the rules the "must work" marks broke, and the slots staffed above their demand', async () => {
+        vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({
+            rule_breaks: [
+                { code: 'two_shifts_same_day', employee_id: 7, cells: [], date: SUN, by_must_work: true },
+                { code: 'max_shifts', employee_id: 8, cells: [], count: 6, limit: 5, by_must_work: true },
+            ],
+            warnings: [{ code: 'must_work_over_demand', shift_id: 1, position_id: 3, date: SUN, extra: 1 }],
+        }));
+        const { result, onDraft } = renderAutoAssign();
+        await act(() => result.current.run());
+
+        expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
+        expect(result.current.issue).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם עם הערות' });
+        const items = result.current.issue?.items ?? [];
+        expect(items).toHaveLength(3);
+        expect(items[0]).toMatch(/^emp 7: שתי משמרות ב.* \(לפי אילוץ "חייב"\)$/);
+        expect(items[1]).toBe('emp 8: 6 משמרות, מעל המקסימום השבועי (5) (לפי אילוץ "חייב")');
+        expect(items[2]).toMatch(/^.* · shift 1 · role 3: שובצו 1 מעל התקן, בגלל אילוצי "חייב"$/);
     });
 
     it('reports a failed request', async () => {

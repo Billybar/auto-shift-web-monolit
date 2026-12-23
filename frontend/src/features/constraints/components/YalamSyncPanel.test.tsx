@@ -29,7 +29,7 @@ const unit = (compId: number, compName: string): YalamUnitOption => ({
 const UNIT_A = unit(18496, 'יחידה א');
 const UNIT_B = unit(18497, 'יחידה ב');
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', source: 'yalam', processed_employees_count: 4, imported_notes_count: 0, missing_employees: [],
+    status: 'success', source: 'yalam', processed_employees_count: 4, imported_notes_count: 0, missing_employees: [], no_constraints_employees: [],
 };
 
 const renderModal = (location: LocationData = testLocation(5)) => {
@@ -137,6 +137,21 @@ describe('YalamSyncPanel', () => {
 
         const warning = (await screen.findByText('1 עובדים מ-Yalam לא יובאו')).closest('[role="alert"]') as HTMLElement;
         expect(within(warning).getByText('עובד 2 (90002)')).toBeInTheDocument();
+        expect(notify.success).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('lists the Yalam employees who have no constraint this week', async () => {
+        vi.mocked(syncConstraintsFromSource).mockResolvedValue({
+            ...CLEAN, no_constraints_employees: [{ employee_id: 4, name: 'עובד 4' }],
+        });
+        const { user, onClose } = renderModal();
+
+        await waitFor(() => expect(screen.getByRole('button', { name: 'סנכרן עכשיו' })).toBeEnabled());
+        await user.click(screen.getByRole('button', { name: 'סנכרן עכשיו' }));
+
+        const info = (await screen.findByText('1 עובדים ללא אילוצים בשבוע זה')).closest('[role="status"]') as HTMLElement;
+        expect(within(info).getByText('עובד 4')).toBeInTheDocument();
         expect(notify.success).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
     });

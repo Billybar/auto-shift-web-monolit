@@ -2,7 +2,7 @@
 import InlineAlert from '@/components/ui/InlineAlert';
 import Button from '@/components/ui/Button';
 import { sourceName } from '@/features/constraints/hooks/useImportConstraints';
-import type { ImportConstraintsResult, MissingExternalEmployee } from '@/types';
+import type { ImportConstraintsResult, MissingExternalEmployee, NoConstraintsEmployee } from '@/types';
 
 export interface ImportResultViewProps {
     result: ImportConstraintsResult;
@@ -15,20 +15,39 @@ export interface ImportResultViewProps {
 const describeMissing = ({ external_id, name }: MissingExternalEmployee): string =>
     name ? `${name} (${external_id})` : external_id;
 
-/** An import that ran, but part of it couldn't be applied (unlinked employees, or nobody found). */
+const describeNoConstraints = ({ employee_id, name }: NoConstraintsEmployee): string =>
+    name ?? `עובד #${employee_id}`;
+
+/**
+ * An import the user must read: part of it couldn't be applied (unlinked employees, or nobody found),
+ * or some employees came in with no constraint at all.
+ */
 export default function ImportResultView({ result, origin, onClose }: ImportResultViewProps) {
     const source = sourceName(result.source);
     const from = origin === 'file' ? 'מהקובץ' : `מ-${source}`;
+    const processed = result.processed_employees_count > 0;
+    const missing = result.missing_employees.length > 0;
+    const noConstraints = result.no_constraints_employees;
 
     return (
         <div className="p-6 space-y-4">
-            {result.processed_employees_count > 0 && (
-                <InlineAlert variant="success" title="האילוצים יובאו חלקית">
+            {processed && (
+                <InlineAlert variant="success" title={missing ? 'האילוצים יובאו חלקית' : 'האילוצים יובאו'}>
                     עודכנו אילוצים עבור {result.processed_employees_count} עובדים.
                 </InlineAlert>
             )}
 
-            {result.missing_employees.length > 0 ? (
+            {noConstraints.length > 0 && (
+                <InlineAlert
+                    variant="info"
+                    title={`${noConstraints.length} עובדים ללא אילוצים בשבוע זה`}
+                    items={noConstraints.map(describeNoConstraints)}
+                >
+                    לא סומן להם אף אילוץ ב-{source}. ייתכן שלא הגישו אילוצים.
+                </InlineAlert>
+            )}
+
+            {missing ? (
                 <InlineAlert
                     variant="warning"
                     title={`${result.missing_employees.length} עובדים ${from} לא יובאו`}
@@ -37,7 +56,7 @@ export default function ImportResultView({ result, origin, onClose }: ImportResu
                     העובדים הבאים לא מקושרים לאף עובד באתר זה. כדי לייבא אותם, הזן את מזהה ה-{source} בכרטיס העובד
                     (ניהול עובדים ← עריכה) והרץ את הייבוא שוב.
                 </InlineAlert>
-            ) : origin === 'file' ? (
+            ) : processed ? null : origin === 'file' ? (
                 <InlineAlert variant="warning" title="לא נמצאו עובדים בקובץ">
                     ודא שבחרת את מקור הנתונים הנכון ושזה קובץ האילוצים השבועי שיוצא מ-{source}.
                 </InlineAlert>

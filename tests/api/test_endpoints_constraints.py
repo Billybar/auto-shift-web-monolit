@@ -70,6 +70,8 @@ def test_import_mishmarot_html_mirrors_weekly_notes(client, db_session):
     body = response.json()
     assert body["imported_notes_count"] == 1
     assert body["missing_employees"] == [{"external_id": "999", "name": "ג"}]
+    # Nothing marked for 105737 (only a cyclic marker); without a login it's named as in Mishmarot
+    assert body["no_constraints_employees"] == [{"employee_id": emp_cycle_only.id, "name": "א"}]
 
     db_session.expire_all()
     week_rows = db_session.execute(select(WeeklyNote)).scalars().all()

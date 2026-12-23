@@ -7,7 +7,7 @@ import { notify } from '@/lib/notify';
 import { apiError } from '@/test/apiErrors';
 import { createQueryWrapper } from '@/test/queryWrapper';
 import type { ImportConstraintsResult } from '@/types';
-import { htmlFileError, useImportConstraints } from './useImportConstraints';
+import { htmlFileError, isCleanImport, useImportConstraints } from './useImportConstraints';
 
 // queries.ts reads the module's fetchers, so they stay real
 vi.mock('@/api/constraints', async (importOriginal) => ({
@@ -22,6 +22,7 @@ const importResult = (processed: number, missing: string[] = [], notes = 0): Imp
     status: 'success', source: 'mishmarot',
     processed_employees_count: processed, imported_notes_count: notes,
     missing_employees: missing.map((external_id) => ({ external_id, name: null })),
+    no_constraints_employees: [],
 });
 
 // Every cached view of submitted constraints
@@ -42,6 +43,15 @@ describe('htmlFileError', () => {
     it('refuses any other file', () => {
         expect(htmlFileError(new File([], 'week.xlsx'))).toBe('יש לבחור קובץ HTML (סיומת ‎.html או ‎.htm).');
         expect(htmlFileError(new File([], 'html'))).not.toBeNull();
+    });
+});
+
+describe('isCleanImport', () => {
+    it('is clean only when everyone was linked and had constraints', () => {
+        expect(isCleanImport(importResult(2))).toBe(true);
+        expect(isCleanImport(importResult(2, ['111']))).toBe(false);
+        expect(isCleanImport(importResult(0))).toBe(false);
+        expect(isCleanImport({ ...importResult(2), no_constraints_employees: [{ employee_id: 7, name: null }] })).toBe(false);
     });
 });
 

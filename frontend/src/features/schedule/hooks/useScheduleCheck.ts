@@ -13,8 +13,11 @@ const formatRest = (minutes: number): string => `${Math.floor(minutes / 60)}:${S
 
 const MIN_REST_LABEL = '7:45';
 
-// One Hebrew line per violation
-export const describeViolation = (issue: ScheduleViolation, names: NameLookups): string => {
+// Appended to a broken rule that the employee's "must work" marks alone explain
+export const BY_MUST_WORK_SUFFIX = ' (לפי אילוץ "חייב")';
+
+// The broken rule in one Hebrew line
+const describeRule = (issue: ScheduleViolation, names: NameLookups): string => {
     const who = names.employeeName(issue.employee_id);
     const cell = (c: ScheduleCell) => `${formatDayLabel(c.date)} · ${names.shiftName(c.shift_id)}`;
 
@@ -43,6 +46,10 @@ export const describeViolation = (issue: ScheduleViolation, names: NameLookups):
             return `${who}: משובץ ב${formatDayLabel(issue.date)} · ${names.shiftName(issue.shift_id)} בתפקיד ${names.positionName(issue.position_id)}, שאינו מוגדר לו`;
     }
 };
+
+// One Hebrew line per violation, tagged when "must work" marks broke the rule
+export const describeViolation = (issue: ScheduleViolation, names: NameLookups): string =>
+    describeRule(issue, names) + (issue.by_must_work ? BY_MUST_WORK_SUFFIX : '');
 
 // One Hebrew line per warning (not a broken rule)
 export const describeCheckWarning = (issue: ScheduleCheckWarning, names: NameLookups): string => {
