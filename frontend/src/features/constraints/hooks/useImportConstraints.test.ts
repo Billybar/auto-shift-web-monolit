@@ -20,7 +20,8 @@ const EXPORT = new File(['<html></html>'], 'Week.HTML', { type: 'text/html' });
 
 const importResult = (processed: number, missing: string[] = [], notes = 0): ImportConstraintsResult => ({
     status: 'success', source: 'mishmarot',
-    processed_employees_count: processed, imported_notes_count: notes, missing_employees_ids: missing,
+    processed_employees_count: processed, imported_notes_count: notes,
+    missing_employees: missing.map((external_id) => ({ external_id, name: null })),
 });
 
 // Every cached view of submitted constraints
@@ -119,7 +120,7 @@ describe('useImportConstraints', () => {
 
         expect(clean).toBe(false);
         // The mutation's data lands on a later tick
-        await vi.waitFor(() => expect(result.current.result?.missing_employees_ids).toEqual(['111', '222']));
+        await vi.waitFor(() => expect(result.current.result?.missing_employees.map((m) => m.external_id)).toEqual(['111', '222']));
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['constraintBoard'] });
         expect(notify.success).not.toHaveBeenCalled();
     });

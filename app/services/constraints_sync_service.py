@@ -29,7 +29,7 @@ from app.core.enums import ConstraintSource, ErrorCode
 from app.core.errors import AppError
 from app.core.models import ExternalAccount, Location, User
 from app.integrations.yalam_client import YalamClient, YalamUnit, YalamUnitOption
-from app.parsers.yalam_parser import parse_yalam_json
+from app.parsers.yalam_parser import parse_yalam_json, yalam_json_names
 from app.services import constraints_import_service, default_constraints_service
 
 logger = logging.getLogger(__name__)
@@ -259,6 +259,7 @@ def sync_week(
 
     try:
         parsed = parse_yalam_json(employees, absences, start_of_week)
+        names = yalam_json_names(employees)
     except Exception as e:
         # Yalam answered, but not in the shape we know
         logger.exception(f"Failed to read the Yalam constraints for location {location_id}")
@@ -268,7 +269,7 @@ def sync_week(
 
     logger.info(f"Syncing week {start_of_week} of location {location_id} from Yalam for user {user.id}")
     result = constraints_import_service.import_parsed_constraints(
-        db, ConstraintSource.YALAM, parsed, None, start_of_week, location_id
+        db, ConstraintSource.YALAM, parsed, None, start_of_week, location_id, names
     )
     # Read again: the account may have been disconnected while Yalam answered
     account = get_account(db, user, source)

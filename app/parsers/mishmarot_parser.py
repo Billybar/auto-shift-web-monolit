@@ -76,6 +76,23 @@ def parse_mishmarot_html(html_content: str) -> Dict[str, List[Tuple[int, int]]]:
     return emp_constraints
 
 
+_NAME_PATTERN = re.compile(r"ovedData\[\d+\]=\{ovedId:'(\d+)'\s*,\s*ovedName:'((?:[^'\\]|\\.)*)'")
+
+
+def parse_mishmarot_names(html_content: str) -> Dict[str, str]:
+    """
+    The employee names of a Mishmarot export: external Employee ID -> name.
+    Employees without a name are left out.
+    """
+    names: Dict[str, str] = {}
+    for match in _NAME_PATTERN.finditer(html_content):
+        # A JS string literal: drop the escaping backslashes (e.g. \' in "ג\'ורג'"), then the HTML entities
+        name = html.unescape(re.sub(r"\\(.)", r"\1", match.group(2))).strip()
+        if name:
+            names[match.group(1)] = name
+    return names
+
+
 def _clean_note(raw: str, is_cycle: bool) -> Optional[str]:
     """
     Converts a raw Mishmarot comment (HTML fragment with entities) to plain text.

@@ -18,7 +18,7 @@ vi.mock('@/api/externalAccounts');
 
 const WEEK = '2026-11-01';
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees_ids: [],
+    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees: [],
 };
 
 const htmlFile = () => new File(['<html></html>'], 'x.html', { type: 'text/html' });
@@ -119,14 +119,19 @@ describe('ImportConstraintsModal', () => {
     });
 
     it('lists the employees of the file it could not link', async () => {
-        vi.mocked(importConstraintsFromHtml).mockResolvedValue({ ...CLEAN, missing_employees_ids: ['111', '222'] });
+        vi.mocked(importConstraintsFromHtml).mockResolvedValue({
+            ...CLEAN,
+            missing_employees: [{ external_id: '111', name: 'ישראל ישראלי' }, { external_id: '222', name: null }],
+        });
         const { user, onClose } = await renderModal();
 
         await importFile(user);
 
         expect(await screen.findByText('האילוצים יובאו חלקית')).toBeInTheDocument();
         const warning = screen.getByText('2 עובדים מהקובץ לא יובאו').closest('[role="alert"]') as HTMLElement;
-        expect(within(warning).getByText('111')).toBeInTheDocument();
+        // Named when the file names them, else by the ID alone
+        expect(within(warning).getByText('ישראל ישראלי (111)')).toBeInTheDocument();
+        expect(within(warning).getByText('222')).toBeInTheDocument();
         expect(warning).toHaveTextContent('מזהה ה-Mishmarot');
         expect(notify.success).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();

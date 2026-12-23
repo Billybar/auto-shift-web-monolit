@@ -1,4 +1,4 @@
-from app.parsers.mishmarot_parser import parse_mishmarot_notes
+from app.parsers.mishmarot_parser import parse_mishmarot_names, parse_mishmarot_notes
 
 
 def _oved_entry(idx: int, oved_id: str, is_cycle: str, comments: str) -> str:
@@ -63,3 +63,15 @@ def test_every_employee_is_returned_and_ids_stay_strings():
         "323868125": "רוצה לפחות 3 משמרות",
         "0101": None,
     }
+
+
+def test_names_are_unescaped_and_empty_ones_left_out():
+    html_content = (
+        "<script>var ovedData = new Array(4);"
+        "ovedData[1]={ovedId:'105737', ovedName:'ג\\'ורג\\' לוי', comments: ''};"
+        "ovedData[2]={ovedId:'106252', ovedName:'דנה &amp; רון', comments: ''};"
+        "ovedData[3]={ovedId:'0101', ovedName:'', comments: ''};"
+        "</script>"
+    )
+
+    assert parse_mishmarot_names(html_content) == {"105737": "ג'ורג' לוי", "106252": "דנה & רון"}

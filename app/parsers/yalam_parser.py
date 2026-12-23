@@ -72,6 +72,31 @@ def parse_yalam_html(html_content: str) -> Dict[str, List[Tuple[int, int, Constr
     return employee_constraints
 
 
+def parse_yalam_html_names(html_content: str) -> Dict[str, str]:
+    """
+    The employee names of a Yalam weekly constraints table: employee code -> name, for the rows
+    parse_yalam_html reads. Rows without a name are left out.
+    """
+    soup = BeautifulSoup(html_content, 'html.parser')
+    names: Dict[str, str] = {}
+
+    tbody = soup.select_one('table.wac-table tbody')
+    if not tbody:
+        return names
+
+    for row in tbody.find_all('tr', recursive=False):
+        code = row.select_one('td.wac-emp-col span.wac-code')
+        name = row.select_one('td.wac-emp-col span.wac-name')
+        if not code or not name:
+            continue
+        emp_id = code.get_text(strip=True)
+        emp_name = name.get_text(strip=True)
+        if emp_id.isdigit() and emp_name:
+            names[emp_id] = emp_name
+
+    return names
+
+
 # Yalam's JSON API (the sync, app/integrations/yalam_client.py) gives each mark as numbers:
 # a day 1-7 (Sunday to Saturday) and a time zone 1-3 (בוקר / צהריים / ערב), the slots above plus one.
 # A request is 2 = cannot work or 1 = wants to; Yalam draws type 3 as an empty cell, so it's skipped.
@@ -151,3 +176,17 @@ def parse_yalam_json(
     constraints_count = sum(len(c) for c in employee_constraints.values())
     logger.info(f"Extracted {constraints_count} constraints for {len(employee_constraints)} employees from Yalam.")
     return employee_constraints
+
+
+def yalam_json_names(employees: List[dict]) -> Dict[str, str]:
+    """
+    The employee names of Yalam's constraints-overview answer: employee code -> name, for the codes
+    parse_yalam_json reads. Employees without a name are left out.
+    """
+    names: Dict[str, str] = {}
+    for employee in employees:
+        code = str(employee.get("Code") or "").strip()
+        name = str(employee.get("Name") or "").strip()
+        if code and name:
+            names[code] = name
+    return names

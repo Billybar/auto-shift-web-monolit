@@ -236,7 +236,7 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
     assert response.status_code == 200
     assert response.json() == {
         "status": "success", "source": "yalam", "processed_employees_count": 1,
-        "imported_notes_count": 0, "missing_employees_ids": ["90002"],
+        "imported_notes_count": 0, "missing_employees": [{"external_id": "90002", "name": "עובד"}],
     }
     stored = {
         (row.group_id, row.date, row.constraint_type.value)

@@ -646,8 +646,15 @@ export interface ImportConstraintsResult {
     source: ImportSource;
     processed_employees_count: number;
     imported_notes_count: number;
-    // External IDs found in the file that no employee in this location is linked to
-    missing_employees_ids: string[];
+    // Employees found in the file that no employee in this location is linked to
+    missing_employees: MissingExternalEmployee[];
+}
+
+// An employee of the external system that no employee in the location is linked to
+export interface MissingExternalEmployee {
+    external_id: string;
+    // As the system shows it; null when the export has no name for them
+    name: string | null;
 }
 
 // The parts of the board auto-assign leaves exactly as they are, empty slots included: the optional

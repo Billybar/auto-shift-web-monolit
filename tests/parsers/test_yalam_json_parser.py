@@ -3,7 +3,7 @@ from datetime import date
 from pathlib import Path
 
 from app.core.enums import ConstraintType
-from app.parsers.yalam_parser import parse_yalam_json
+from app.parsers.yalam_parser import parse_yalam_json, yalam_json_names
 
 CANT = ConstraintType.CANNOT_WORK
 WANT = ConstraintType.PREFER_TO
@@ -84,3 +84,11 @@ def test_a_non_numeric_code_is_kept():
     employee = _employee(code=" A-17 ", requests=[(1, 1, 2)])
 
     assert parse_yalam_json([employee], [], WEEK) == {"A-17": [(0, 0, CANT)]}
+
+
+def test_names_are_read_by_code_and_empty_ones_left_out():
+    named = {**_employee(code=" 90001 "), "Name": " עובד 1 "}
+    unnamed = {**_employee(code="90002", emp_id=1002), "Name": None}
+    no_code = {**_employee(code="", emp_id=1003), "Name": "בלי קוד"}
+
+    assert yalam_json_names([named, unnamed, no_code]) == {"90001": "עובד 1"}

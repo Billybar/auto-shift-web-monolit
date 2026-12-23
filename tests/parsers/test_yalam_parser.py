@@ -1,5 +1,5 @@
 from app.core.enums import ConstraintType
-from app.parsers.yalam_parser import parse_yalam_html
+from app.parsers.yalam_parser import parse_yalam_html, parse_yalam_html_names
 
 CANT = ConstraintType.CANNOT_WORK
 WANT = ConstraintType.PREFER_TO
@@ -40,11 +40,11 @@ def _day(states=("", "", ""), absent: bool = False, extra: str = "") -> str:
     return f'<td {td_attrs}>{tag}<!----><div class="wac-cells">{cells}{extra}<!----></div></td>'
 
 
-def _row(code: str, days=None) -> str:
+def _row(code: str, days=None, name: str = "עובד") -> str:
     days = days if days is not None else [_day() for _ in range(7)]
     return (
         '<tr><td class="wac-emp-col"><i class="bi wac-row-pencil bi-pencil"></i>'
-        f'<span class="wac-name" title="">עובד</span><span class="wac-code">{code}</span>'
+        f'<span class="wac-name" title="">{name}</span><span class="wac-code">{code}</span>'
         '<span class="wac-flags"><i title="אילוץ קבוע" class="bi bi-shield-lock"></i></span></td>'
         + "".join(days) + "<!----></tr>"
     )
@@ -111,3 +111,13 @@ def test_rows_without_a_numeric_code_are_skipped():
 
 def test_html_without_the_constraints_table_returns_nothing():
     assert parse_yalam_html("<table><tbody><tr><td>1</td></tr></tbody></table>") == {}
+
+
+def test_names_are_read_by_code_and_empty_ones_left_out():
+    html_content = _wrap(_row("108520", name=" בילי בר "), _row("90957", name=""), _row("abc", name="כותרת"))
+
+    assert parse_yalam_html_names(html_content) == {"108520": "בילי בר"}
+
+
+def test_names_of_html_without_the_constraints_table_are_empty():
+    assert parse_yalam_html_names("<table><tbody><tr><td>1</td></tr></tbody></table>") == {}

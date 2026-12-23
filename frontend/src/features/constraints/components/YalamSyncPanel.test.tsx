@@ -29,7 +29,7 @@ const unit = (compId: number, compName: string): YalamUnitOption => ({
 const UNIT_A = unit(18496, 'יחידה א');
 const UNIT_B = unit(18497, 'יחידה ב');
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', source: 'yalam', processed_employees_count: 4, imported_notes_count: 0, missing_employees_ids: [],
+    status: 'success', source: 'yalam', processed_employees_count: 4, imported_notes_count: 0, missing_employees: [],
 };
 
 const renderModal = (location: LocationData = testLocation(5)) => {
@@ -129,14 +129,14 @@ describe('YalamSyncPanel', () => {
     });
 
     it('lists the Yalam employees it could not link', async () => {
-        vi.mocked(syncConstraintsFromSource).mockResolvedValue({ ...CLEAN, missing_employees_ids: ['90002'] });
+        vi.mocked(syncConstraintsFromSource).mockResolvedValue({ ...CLEAN, missing_employees: [{ external_id: '90002', name: 'עובד 2' }] });
         const { user, onClose } = renderModal();
 
         await waitFor(() => expect(screen.getByRole('button', { name: 'סנכרן עכשיו' })).toBeEnabled());
         await user.click(screen.getByRole('button', { name: 'סנכרן עכשיו' }));
 
         const warning = (await screen.findByText('1 עובדים מ-Yalam לא יובאו')).closest('[role="alert"]') as HTMLElement;
-        expect(within(warning).getByText('90002')).toBeInTheDocument();
+        expect(within(warning).getByText('עובד 2 (90002)')).toBeInTheDocument();
         expect(notify.success).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
     });

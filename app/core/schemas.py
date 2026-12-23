@@ -771,6 +771,12 @@ class ConstraintSubmissionStatusResponse(BaseModel):
     week_start: date
     pending_employee_ids: List[int]
 
+class MissingExternalEmployee(BaseModel):
+    """An employee of the external system that no employee in the location is linked to."""
+    external_id: str
+    # As the system shows it; None when the export has no name for them
+    name: Optional[str] = None
+
 class ImportConstraintsResponse(BaseModel):
     """Outcome of a constraints import from an external system's export."""
     status: Literal["success"]
@@ -778,8 +784,8 @@ class ImportConstraintsResponse(BaseModel):
     source: ConstraintSource
     processed_employees_count: int
     imported_notes_count: int
-    # External IDs found in the file that no employee in this location is linked to
-    missing_employees_ids: List[str]
+    # Employees found in the file that no employee in this location is linked to
+    missing_employees: List[MissingExternalEmployee]
 
 class ImportSyncRequest(BaseModel):
     """Syncs one week of constraints from an external system, with the user's saved login."""

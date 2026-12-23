@@ -2,7 +2,7 @@
 import InlineAlert from '@/components/ui/InlineAlert';
 import Button from '@/components/ui/Button';
 import { sourceName } from '@/features/constraints/hooks/useImportConstraints';
-import type { ImportConstraintsResult } from '@/types';
+import type { ImportConstraintsResult, MissingExternalEmployee } from '@/types';
 
 export interface ImportResultViewProps {
     result: ImportConstraintsResult;
@@ -10,6 +10,10 @@ export interface ImportResultViewProps {
     origin: 'file' | 'sync';
     onClose: () => void;
 }
+
+// "name (id)", or the id alone when the system gave no name
+const describeMissing = ({ external_id, name }: MissingExternalEmployee): string =>
+    name ? `${name} (${external_id})` : external_id;
 
 /** An import that ran, but part of it couldn't be applied (unlinked employees, or nobody found). */
 export default function ImportResultView({ result, origin, onClose }: ImportResultViewProps) {
@@ -24,13 +28,13 @@ export default function ImportResultView({ result, origin, onClose }: ImportResu
                 </InlineAlert>
             )}
 
-            {result.missing_employees_ids.length > 0 ? (
+            {result.missing_employees.length > 0 ? (
                 <InlineAlert
                     variant="warning"
-                    title={`${result.missing_employees_ids.length} עובדים ${from} לא יובאו`}
-                    items={result.missing_employees_ids}
+                    title={`${result.missing_employees.length} עובדים ${from} לא יובאו`}
+                    items={result.missing_employees.map(describeMissing)}
                 >
-                    המזהים הבאים לא מקושרים לאף עובד באתר זה. כדי לייבא אותם, הזן את מזהה ה-{source} בכרטיס העובד
+                    העובדים הבאים לא מקושרים לאף עובד באתר זה. כדי לייבא אותם, הזן את מזהה ה-{source} בכרטיס העובד
                     (ניהול עובדים ← עריכה) והרץ את הייבוא שוב.
                 </InlineAlert>
             ) : origin === 'file' ? (

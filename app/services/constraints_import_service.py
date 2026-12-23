@@ -10,8 +10,8 @@ from app.core.enums import ConstraintType, ConstraintSource, ErrorCode, ShiftCat
 from app.core.errors import AppError
 from app.services import default_constraints_service
 
-from app.parsers.yalam_parser import parse_yalam_html
-from app.parsers.mishmarot_parser import parse_mishmarot_html, parse_mishmarot_notes
+from app.parsers.yalam_parser import parse_yalam_html, parse_yalam_html_names
+from app.parsers.mishmarot_parser import parse_mishmarot_html, parse_mishmarot_names, parse_mishmarot_notes
 from app.parsers.source_detection import detect_source
 
 
@@ -188,8 +188,10 @@ def process_external_constraints(
     try:
         if source == ConstraintSource.YALAM:
             parsed_data = parse_yalam_html(html_content)
+            external_names = parse_yalam_html_names(html_content)
         else:
             parsed_data = parse_mishmarot_html(html_content)
+            external_names = parse_mishmarot_names(html_content)
 
         # Weekly notes are currently only exported by Mishmarot
         parsed_notes = parse_mishmarot_notes(html_content) if source == ConstraintSource.MISHMAROT else None
@@ -202,7 +204,9 @@ def process_external_constraints(
             params={"source": source.value},
         ) from e
 
-    return import_parsed_constraints(db, source, parsed_data, parsed_notes, start_of_week, location_id)
+    return import_parsed_constraints(
+        db, source, parsed_data, parsed_notes, start_of_week, location_id, external_names
+    )
 
 
 def import_parsed_constraints(
@@ -212,12 +216,14 @@ def import_parsed_constraints(
         parsed_notes: Optional[Dict[str, Optional[str]]],
         start_of_week: date,
         location_id: int,
+        external_names: Optional[Dict[str, str]] = None,
 ) -> dict:
     """
     Writes constraints already read from an external system (a parsed export, or the Yalam sync):
     matches each external employee ID to an employee of the location and replaces their week.
     `parsed_data` maps external ID -> [(day_index, shift_slot[, constraint_type])]; `parsed_notes`, when
-    given, maps external ID -> weekly note. Flushes; the caller commits. Returns the import result.
+    given, maps external ID -> weekly note; `external_names` maps external ID -> the name the system
+    shows, to name the unmatched employees in the result. Flushes; the caller commits. Returns the import result.
     """
     # 2. Fetch external-to-internal ID mapping based on the source
     ext_to_internal_map = {}
@@ -288,5 +294,7 @@ def import_parsed_constraints(
         "source": source,
         "processed_employees_count": len(valid_constraints),
         "imported_notes_count": imported_notes_count,
-        "missing_employees_ids": missing_employees
+        "missing_employees": [
+            {"external_id": ext_id, "name": (external_names or {}).get(ext_id)} for ext_id in missing_employees
+        ],
     }

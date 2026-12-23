@@ -69,7 +69,7 @@ def test_import_mishmarot_html_mirrors_weekly_notes(client, db_session):
     assert response.status_code == 200
     body = response.json()
     assert body["imported_notes_count"] == 1
-    assert body["missing_employees_ids"] == ["999"]
+    assert body["missing_employees"] == [{"external_id": "999", "name": "ג"}]
 
     db_session.expire_all()
     week_rows = db_session.execute(select(WeeklyNote)).scalars().all()

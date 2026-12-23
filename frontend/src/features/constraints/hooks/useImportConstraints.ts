@@ -31,7 +31,7 @@ export const htmlFileError = (file: File): string | null => {
 
 // Nothing the user must read: every employee in the file (or the sync) was found and updated
 export const isCleanImport = (result: ImportConstraintsResult): boolean =>
-    result.processed_employees_count > 0 && result.missing_employees_ids.length === 0;
+    result.processed_employees_count > 0 && result.missing_employees.length === 0;
 
 interface ImportRequest {
     file: File;
