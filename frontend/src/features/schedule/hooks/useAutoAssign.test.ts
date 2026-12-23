@@ -48,7 +48,7 @@ describe('useAutoAssign', () => {
         await act(() => result.current.run());
 
         expect(generateAutoSchedule).not.toHaveBeenCalled();
-        expect(result.current.issue).toMatchObject({ variant: 'info', title: 'לא הוגדר תקן לשבוע זה' });
+        expect(result.current.issues).toMatchObject([{ variant: 'info', title: 'לא הוגדר תקן לשבוע זה' }]);
     });
 
     it('puts a clean result on the board and reports the score', async () => {
@@ -58,7 +58,7 @@ describe('useAutoAssign', () => {
 
         expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, undefined);
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
-        expect(result.current.issue).toBeNull();
+        expect(result.current.issues).toEqual([]);
         expect(notify.success).toHaveBeenCalledWith('נמצא שיבוץ אופטימלי', expect.stringContaining('4'));
     });
 
@@ -71,10 +71,14 @@ describe('useAutoAssign', () => {
         await act(() => result.current.run());
 
         expect(onDraft).toHaveBeenCalled();
-        expect(result.current.issue?.variant).toBe('warning');
-        expect(result.current.issue?.items).toHaveLength(2);
-        expect(result.current.issue?.items?.[0]).toContain('shift 1 · role 3: חסרים 1');
-        expect(result.current.issue?.items?.[1]).toBe('emp 8: אין תפקיד פעיל, ולכן לא שובץ');
+        // Nothing the schedule bends: one yellow alert, with the score
+        expect(result.current.issues).toHaveLength(1);
+        const [notes] = result.current.issues;
+        expect(notes).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות' });
+        expect(notes.message).toContain('ציון קנסות: 4');
+        expect(notes.items).toHaveLength(2);
+        expect(notes.items?.[0]).toContain('shift 1 · role 3: חסרים 1');
+        expect(notes.items?.[1]).toBe('emp 8: אין תפקיד פעיל, ולכן לא שובץ');
     });
 
     it('sends what is frozen, and says what it cost', async () => {
@@ -89,9 +93,12 @@ describe('useAutoAssign', () => {
 
         expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, FREEZE);
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
-        expect(result.current.issue).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם עם הערות' });
-        expect(result.current.issue?.items?.[0]).toMatch(/^emp 8: אילוץ "חייב" .*shift 1.* לא התקיים, בגלל החלקים המוקפאים$/);
-        expect(result.current.issue?.items?.[1]).toBe('emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים מחוץ לחלקים המוקפאים');
+        // Both bend a request: one red alert, nothing yellow
+        expect(result.current.issues).toHaveLength(1);
+        expect(result.current.issues[0]).toMatchObject({ variant: 'error', title: 'השיבוץ כולל חריגות מהכללים או מהבקשות' });
+        expect(result.current.issues[0].message).toContain('ציון קנסות: 4');
+        expect(result.current.issues[0].items?.[0]).toMatch(/^emp 8: אילוץ "חייב" .*shift 1.* לא התקיים, בגלל החלקים המוקפאים$/);
+        expect(result.current.issues[0].items?.[1]).toBe('emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים מחוץ לחלקים המוקפאים');
     });
 
     it("doesn't blame a freeze when nothing is frozen", async () => {
@@ -101,7 +108,8 @@ describe('useAutoAssign', () => {
         const { result } = renderAutoAssign();
         await act(() => result.current.run());
 
-        expect(result.current.issue?.items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים']);
+        expect(result.current.issues).toHaveLength(1);
+        expect(result.current.issues[0].items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים']);
     });
 
     it('says when the engine could not prove the cut is the smallest', async () => {
@@ -114,7 +122,10 @@ describe('useAutoAssign', () => {
         const { result } = renderAutoAssign();
         await act(() => result.current.run());
 
-        expect(result.current.issue?.items?.[1]).toBe('המנוע לא הספיק לוודא שהורדת המינימום היא הקטנה ביותר האפשרית. אפשר להריץ שוב.');
+        // The cut and the note that it may not be the smallest are both red
+        expect(result.current.issues.map(issue => issue.variant)).toEqual(['error']);
+        expect(result.current.issues[0].items).toHaveLength(2);
+        expect(result.current.issues[0].items?.[1]).toBe('המנוע לא הספיק לוודא שהורדת המינימום היא הקטנה ביותר האפשרית. אפשר להריץ שוב.');
     });
 
     it('keeps the board and explains an infeasible week', async () => {
@@ -123,11 +134,11 @@ describe('useAutoAssign', () => {
         await act(() => result.current.run());
 
         expect(onDraft).not.toHaveBeenCalled();
-        expect(result.current.issue).toEqual({
+        expect(result.current.issues).toEqual([{
             variant: 'error',
             title: 'לא נמצא שיבוץ אפשרי',
             message: 'המערכת לא מצאה שיבוץ. נסה שוב, ואם זה חוזר פנה לתמיכה.',
-        });
+        }]);
     });
 
     it('lists the rules the "must work" marks broke, and the slots staffed above their demand', async () => {
@@ -142,8 +153,9 @@ describe('useAutoAssign', () => {
         await act(() => result.current.run());
 
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
-        expect(result.current.issue).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם עם הערות' });
-        const items = result.current.issue?.items ?? [];
+        expect(result.current.issues).toHaveLength(1);
+        expect(result.current.issues[0]).toMatchObject({ variant: 'error', title: 'השיבוץ כולל חריגות מהכללים או מהבקשות' });
+        const items = result.current.issues[0].items ?? [];
         expect(items).toHaveLength(3);
         expect(items[0]).toMatch(/^emp 7: שתי משמרות ב.* \(לפי אילוץ "חייב"\)$/);
         expect(items[1]).toBe('emp 8: 6 משמרות, מעל המקסימום השבועי (5) (לפי אילוץ "חייב")');
@@ -155,7 +167,7 @@ describe('useAutoAssign', () => {
         const { result } = renderAutoAssign();
         await act(() => result.current.run());
 
-        expect(result.current.issue).toMatchObject({ variant: 'error', title: 'השיבוץ האוטומטי נכשל' });
+        expect(result.current.issues).toMatchObject([{ variant: 'error', title: 'השיבוץ האוטומטי נכשל' }]);
         expect(result.current.isGenerating).toBe(false);
     });
 
@@ -172,6 +184,32 @@ describe('useAutoAssign', () => {
             await running;
         });
 
-        expect(result.current.issue).toBeNull();
+        expect(result.current.issues).toEqual([]);
+    });
+
+    it('puts what the schedule bends in red above the empty slots, and one dismiss closes both', async () => {
+        vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({
+            unfilled_slots: [{ shift_id: 1, position_id: 3, date: SUN, missing: 2 }],
+            warnings: [
+                { code: 'min_shifts_lowered', employee_id: 9, requested: 4, applied: 2 },
+                { code: 'must_work_ignored', employee_id: 8, shift_id: 1, date: SUN },
+            ],
+        }));
+        const { result } = renderAutoAssign();
+        await act(() => result.current.run());
+
+        const [breaks, notes] = result.current.issues;
+        expect(result.current.issues).toHaveLength(2);
+        expect(breaks).toMatchObject({ variant: 'error', title: 'השיבוץ כולל חריגות מהכללים או מהבקשות' });
+        expect(breaks.message).toContain('ציון קנסות: 4');
+        expect(breaks.items).toEqual(['emp 9: מינימום המשמרות הורד מ-4 ל-2, כי לא ניתן היה לשבץ אותו ליותר משמרות במסגרת הכללים והאילוצים']);
+        expect(notes).toMatchObject({ variant: 'warning', title: 'השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות' });
+        expect(notes.message).toBeUndefined();
+        expect(notes.items).toHaveLength(2);
+        expect(notes.items?.[0]).toContain('shift 1 · role 3: חסרים 2');
+        expect(notes.items?.[1]).toMatch(/^emp 8: אילוץ "חייב" .* לא נלקח בחשבון/);
+
+        act(() => result.current.dismissIssues());
+        expect(result.current.issues).toEqual([]);
     });
 });

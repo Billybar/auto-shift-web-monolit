@@ -530,6 +530,34 @@ describe('SchedulePage', () => {
             expect(title).not.toBeInTheDocument();
         });
 
+        it('shows what the schedule bends in red above the empty slots, and one dismiss closes both', async () => {
+            vi.mocked(getWeeklyDemand).mockImplementation(async (_location, start) => [
+                { shift_id: MORNING.id, position_id: GUARD.id, date: start, required_employees: 2, is_override: false },
+            ]);
+            vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
+                status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
+                unfilled_slots: [{ shift_id: MORNING.id, position_id: GUARD.id, date: start, missing: 1 }],
+                warnings: [{ code: 'min_shifts_lowered', employee_id: DANA.id, requested: 4, applied: 2 }],
+                rule_breaks: [],
+            }));
+            const { user } = renderPage();
+
+            await user.click(await screen.findByRole('button', { name: 'שיבוץ אוטומטי' }));
+
+            const breaks = (await screen.findByText('השיבוץ כולל חריגות מהכללים או מהבקשות')).closest('[role="alert"]');
+            const notes = screen.getByText('השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות').closest('[role="alert"]');
+            expect(breaks).toHaveClass('bg-red-50');
+            expect(breaks).toHaveTextContent('מינימום המשמרות הורד מ-4 ל-2');
+            expect(notes).toHaveClass('bg-amber-50');
+            expect(notes).toHaveTextContent('חסרים 1');
+            // The red one comes first
+            expect(breaks!.compareDocumentPosition(notes!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+            await user.click(within(breaks as HTMLElement).getByRole('button', { name: 'סגירה' }));
+            expect(breaks).not.toBeInTheDocument();
+            expect(notes).not.toBeInTheDocument();
+        });
+
         it('keeps the frozen parts of the board on screen, until the freeze is cleared', async () => {
             vi.mocked(getWeeklyDemand).mockImplementation(async (_location, start) => [
                 { shift_id: MORNING.id, position_id: GUARD.id, date: start, required_employees: 1, is_override: false },

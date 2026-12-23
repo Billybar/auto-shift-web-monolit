@@ -202,7 +202,7 @@ export default function SchedulePage() {
     const handleLoadCopy = (copy: ScheduleCopy, loaded: ScheduleCopyBoard) => {
         board.replaceAll(loaded.assignments, boardKey);
         // It explained the board the copy replaced
-        autoAssign.dismissIssue();
+        autoAssign.dismissIssues();
         setSkipped(loaded.skipped.length > 0
             ? { key: boardKey, copyName: copy.name, items: loaded.skipped.map(card => describeSkippedCard(card, names, board.employeesMap)) }
             : null);
@@ -215,7 +215,7 @@ export default function SchedulePage() {
 
     const handleBackToSaved = () => {
         board.discard();
-        autoAssign.dismissIssue();
+        autoAssign.dismissIssues();
         setSkipped(null);
         setCopiesOpen(false);
     };
@@ -316,18 +316,20 @@ export default function SchedulePage() {
                     </div>
                 ) : (
                     <>
-                        {/* What the last auto-assign run needs to explain; stays until dismissed, the next run, or a week change */}
-                        {!isEmployee && autoAssign.issue && (
+                        {/* What the last auto-assign run needs to explain (red: what the schedule bends, then yellow);
+                            stays until dismissed, the next run, or a week change. One dismiss closes them all */}
+                        {!isEmployee && autoAssign.issues.map(issue => (
                             <InlineAlert
-                                variant={autoAssign.issue.variant}
-                                title={autoAssign.issue.title}
-                                items={autoAssign.issue.items}
-                                onDismiss={autoAssign.dismissIssue}
+                                key={issue.variant}
+                                variant={issue.variant}
+                                title={issue.title}
+                                items={issue.items}
+                                onDismiss={autoAssign.dismissIssues}
                                 className="shrink-0"
                             >
-                                {autoAssign.issue.message}
+                                {issue.message}
                             </InlineAlert>
-                        )}
+                        ))}
                         {!isEmployee && skipped && (
                             <InlineAlert
                                 variant="warning"
