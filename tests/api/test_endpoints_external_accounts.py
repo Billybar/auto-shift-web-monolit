@@ -244,6 +244,8 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
         "imported_notes_count": 0, "missing_employees": [{"external_id": "90002", "name": "עובד"}],
         # Named as in AutoShift (their login), not as in Yalam
         "no_constraints_employees": [{"employee_id": idle.id, "name": "W K"}],
+        "department": None,
+        "unrecognized_cells": 0,
     }
     stored = {
         (row.group_id, row.date, row.constraint_type.value)

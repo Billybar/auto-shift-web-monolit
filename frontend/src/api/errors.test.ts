@@ -89,6 +89,12 @@ describe('toAppError', () => {
                 .toContain('של המערכת שנבחרה.');
         });
 
+        it('names the week the imported page shows', () => {
+            expect(toAppError(apiError(400, 'import_week_mismatch', { page_week: '2026-11-01' })).message)
+                .toContain('השבוע של 1.11.2026');
+            expect(toAppError(apiError(400, 'import_week_mismatch')).message).toContain('שבוע אחר');
+        });
+
         it('names the shift with invalid hours, when the backend sends it', () => {
             expect(toAppError(apiError(400, 'shift_invalid_hours', { shift_name: 'לילה' })).message)
                 .toMatch(/^לשעות של המשמרת "לילה" אין ערך תקין\./);

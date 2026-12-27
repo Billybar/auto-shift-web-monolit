@@ -1,4 +1,6 @@
 import datetime
+
+import pytest
 from sqlalchemy import select
 from app.api.dependencies import get_current_user, get_current_admin_user, get_current_scheduler_user
 from app.core.models import (
@@ -8,6 +10,7 @@ from app.services import default_constraints_service
 from app.services.constraint_group_service import create_group_for
 from main import app
 from tests.factories import admin_user, login_as, make_employee, make_location, make_shift, scheduler_user
+from tests.parsers.mishmarot_page import CANT, PREFER, cell, constraints_page, employee_row
 
 
 
@@ -284,6 +287,64 @@ def test_import_of_an_unknown_page_without_a_source_returns_error_code(client, d
 
     assert response.status_code == 400
     assert response.json()["code"] == "import_source_not_detected"
+
+
+def _import_constraints_page(client, location, start_of_week):
+    """Uploads a synthetic Mishmarot constraints page of the week of 1 November 2026."""
+    page = constraints_page(
+        employee_row("0101", cell("2026-11-1", 1, CANT), cell("2026-11-3", 1, PREFER), cell("2026-11-4", 1, "new"),
+                     note='<span class="color-blue-over">הערה</span>'),
+        employee_row("999", cell("2026-11-1", 1, CANT), name="עובד ב"),
+    )
+    return client.post(
+        "/api/constraints/import-html",
+        data={"start_of_week": start_of_week, "location_id": str(location.id)},
+        files={"file": ("week.html", page.encode("utf-8"), "text/html")},
+    )
+
+
+def _linked_location(db_session):
+    location = make_location(db_session)
+    make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    employee = make_employee(db_session, location)
+    employee.mishmarot_id = "0101"
+    db_session.commit()
+    return location, employee
+
+
+@pytest.mark.parametrize("start_of_week", ["2026-11-01", "2026-11-04"])
+def test_import_of_the_mishmarot_constraints_page(client, db_session, start_of_week):
+    """Marks land on the dates of the page's cells, whichever day of its week was chosen."""
+    location, employee = _linked_location(db_session)
+    login_as(app, admin_user())
+
+    response = _import_constraints_page(client, location, start_of_week)
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["source"], body["department"], body["unrecognized_cells"]) == ("mishmarot", "מחלקה", 1)
+    assert (body["processed_employees_count"], body["imported_notes_count"]) == (1, 1)
+    assert body["missing_employees"] == [{"external_id": "999", "name": "עובד ב"}]
+    rows = db_session.execute(select(WeeklyConstraint).order_by(WeeklyConstraint.date)).scalars().all()
+    assert [(r.employee_id, r.date, r.constraint_type.value) for r in rows] == [
+        (employee.id, datetime.date(2026, 11, 1), "cannot_work"),
+        (employee.id, datetime.date(2026, 11, 3), "prefer_to"),
+    ]
+
+
+def test_import_of_another_weeks_constraints_page_writes_nothing(client, db_session):
+    location, _ = _linked_location(db_session)
+    login_as(app, admin_user())
+
+    response = _import_constraints_page(client, location, "2026-11-08")
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert (response.json()["code"], response.json()["params"]) == (
+        "import_week_mismatch", {"page_week": "2026-11-01"})
+    assert db_session.execute(select(WeeklyConstraint)).scalars().all() == []
+    assert db_session.execute(select(WeeklyNote)).scalars().all() == []
 
 
 # --- Constraints-board rows (groups) ---

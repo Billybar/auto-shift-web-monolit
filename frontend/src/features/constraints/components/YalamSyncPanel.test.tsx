@@ -29,7 +29,7 @@ const unit = (compId: number, compName: string): YalamUnitOption => ({
 const UNIT_A = unit(18496, 'יחידה א');
 const UNIT_B = unit(18497, 'יחידה ב');
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', source: 'yalam', processed_employees_count: 4, imported_notes_count: 0, missing_employees: [], no_constraints_employees: [],
+    status: 'success', source: 'yalam', processed_employees_count: 4, imported_notes_count: 0, missing_employees: [], no_constraints_employees: [], department: null, unrecognized_cells: 0,
 };
 
 const renderModal = (location: LocationData = testLocation(5)) => {

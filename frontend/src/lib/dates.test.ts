@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { addDays, toDateStr, upcomingSunday } from './dates';
+import { addDays, sundayOf, toDateStr, upcomingSunday } from './dates';
 
 // 2026 in Israel: clocks go forward on Friday 27 March and back on Sunday 25 October
 
@@ -47,6 +47,16 @@ describe('addDays', () => {
         expect(week).toEqual([
             '2026-03-22', '2026-03-23', '2026-03-24', '2026-03-25', '2026-03-26', '2026-03-27', '2026-03-28',
         ]);
+    });
+});
+
+describe('sundayOf', () => {
+    it.each([
+        ['2026-11-01', '2026-11-01'],
+        ['2026-11-04', '2026-11-01'],
+        ['2026-12-05', '2026-11-29'],
+    ])('%s is in the week of %s', (date, sunday) => {
+        expect(sundayOf(date)).toBe(sunday);
     });
 });
 

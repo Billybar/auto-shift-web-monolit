@@ -67,6 +67,11 @@ const MESSAGES_BY_CODE: Record<ErrorCode, string | ((params: Record<string, unkn
     import_no_shift_definitions: 'לא הוגדרו משמרות לאתר זה. הגדר משמרות לפני ייבוא אילוצים.',
     import_parse_failed: (params) =>
         `הקובץ לא זוהה כקובץ אילוצים של ${SOURCE_NAMES[String(params.source)] ?? 'המערכת שנבחרה'}. ודא שבחרת את מקור הנתונים הנכון.`,
+    import_week_mismatch: (params) => {
+        const [year, month, day] = String(params.page_week ?? '').split('-').map(Number);
+        const shown = year && month && day ? `השבוע של ${day}.${month}.${year}` : 'שבוע אחר';
+        return `הדף מציג את ${shown}, ולא את השבוע שבחרת. לא יובא דבר. בחר את השבוע המתאים ונסה שוב.`;
+    },
     position_name_taken: 'כבר קיים באתר תפקיד בשם הזה. בחר שם אחר.',
     position_in_use: 'התפקיד משמש במשמרות קיימות, ולכן אי אפשר למחוק אותו. אפשר להעביר אותו לארכיון במקום.',
     position_invalid: 'אחד התפקידים שנבחרו כבר לא שייך לאתר או הועבר לארכיון. רענן את הדף ונסה שוב.',

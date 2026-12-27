@@ -650,6 +650,9 @@ export interface ImportConstraintsResult {
     missing_employees: MissingExternalEmployee[];
     // Linked employees the system has no mark at all for this week (often: they didn't submit)
     no_constraints_employees: NoConstraintsEmployee[];
+    // Mishmarot's constraints page only: its department, and how many cells had a status we don't know
+    department: string | null;
+    unrecognized_cells: number;
 }
 
 // An employee of the external system that no employee in the location is linked to
@@ -757,6 +760,7 @@ export type ErrorCode =
     | 'import_source_not_detected'
     | 'import_no_shift_definitions'
     | 'import_parse_failed'
+    | 'import_week_mismatch'
     | 'position_name_taken'
     | 'position_in_use'
     | 'position_invalid'

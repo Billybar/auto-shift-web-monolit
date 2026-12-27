@@ -809,6 +809,10 @@ class ImportConstraintsResponse(BaseModel):
     missing_employees: List[MissingExternalEmployee]
     # Linked employees the system has no mark at all for this week (often: they didn't submit)
     no_constraints_employees: List[NoConstraintsEmployee]
+    # Mishmarot's constraints page only: the department it shows, and how many of its cells
+    # have a status we don't know (nothing was imported from them)
+    department: Optional[str] = None
+    unrecognized_cells: int = 0
 
 class ImportSyncRequest(BaseModel):
     """Syncs one week of constraints from an external system, with the user's saved login."""

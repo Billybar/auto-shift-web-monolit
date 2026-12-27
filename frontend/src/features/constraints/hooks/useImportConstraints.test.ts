@@ -23,6 +23,8 @@ const importResult = (processed: number, missing: string[] = [], notes = 0): Imp
     processed_employees_count: processed, imported_notes_count: notes,
     missing_employees: missing.map((external_id) => ({ external_id, name: null })),
     no_constraints_employees: [],
+    department: null,
+    unrecognized_cells: 0,
 });
 
 // Every cached view of submitted constraints
@@ -52,6 +54,7 @@ describe('isCleanImport', () => {
         expect(isCleanImport(importResult(2, ['111']))).toBe(false);
         expect(isCleanImport(importResult(0))).toBe(false);
         expect(isCleanImport({ ...importResult(2), no_constraints_employees: [{ employee_id: 7, name: null }] })).toBe(false);
+        expect(isCleanImport({ ...importResult(2), unrecognized_cells: 1 })).toBe(false);
     });
 });
 

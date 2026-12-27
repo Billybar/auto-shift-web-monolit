@@ -18,7 +18,7 @@ vi.mock('@/api/externalAccounts');
 
 const WEEK = '2026-11-01';
 const CLEAN: ImportConstraintsResult = {
-    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees: [], no_constraints_employees: [],
+    status: 'success', source: 'mishmarot', processed_employees_count: 3, imported_notes_count: 2, missing_employees: [], no_constraints_employees: [], department: null, unrecognized_cells: 0,
 };
 
 const htmlFile = () => new File(['<html></html>'], 'x.html', { type: 'text/html' });

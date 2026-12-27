@@ -6,8 +6,8 @@ import type { ImportConstraintsResult, MissingExternalEmployee, NoConstraintsEmp
 
 export interface ImportResultViewProps {
     result: ImportConstraintsResult;
-    // Where the constraints came from: an uploaded file, or the sync
-    origin: 'file' | 'sync';
+    // Where the constraints came from: an uploaded file, or a sync
+    origin: 'file' | 'sync' | 'mishmarot';
     onClose: () => void;
 }
 
@@ -37,6 +37,18 @@ export default function ImportResultView({ result, origin, onClose }: ImportResu
                 </InlineAlert>
             )}
 
+            {result.department && (
+                <p className="text-sm text-slate-600">
+                    המחלקה שהוצגה ב-{source}: <span className="font-semibold">{result.department}</span>
+                </p>
+            )}
+
+            {result.unrecognized_cells > 0 && (
+                <InlineAlert variant="warning" title={`${result.unrecognized_cells} סימונים לא זוהו ולא יובאו`}>
+                    ייתכן שמדובר בחופשה או ביום מיוחד. השווה את לוח האילוצים לדף ב-{source} והשלם ידנית את מה שחסר.
+                </InlineAlert>
+            )}
+
             {noConstraints.length > 0 && (
                 <InlineAlert
                     variant="info"
@@ -62,7 +74,7 @@ export default function ImportResultView({ result, origin, onClose }: ImportResu
                 </InlineAlert>
             ) : (
                 <InlineAlert variant="warning" title={`לא נמצאו עובדים ב-${source}`}>
-                    ביחידה שנבחרה אין עובדים בשבוע הזה. ודא שבחרת את היחידה הנכונה.
+                    {origin === 'mishmarot' ? 'במחלקה שנבחרה' : 'ביחידה שנבחרה'} אין עובדים בשבוע הזה. ודא שבחרת את {origin === 'mishmarot' ? 'המחלקה' : 'היחידה'} הנכונה.
                 </InlineAlert>
             )}
 

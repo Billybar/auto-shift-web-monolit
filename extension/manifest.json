@@ -1,0 +1,18 @@
+{
+    "manifest_version": 3,
+    "name": "autoshift - Mish",
+    "description": "Sends a week of constraints from your signed-in Mishmarot to AutoShift, when you ask for it in AutoShift.",
+    "version": "1.1.3",
+    "minimum_chrome_version": "110",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsZwAYpRN9lYsdMn9ExaN9E+kSR5SYWoszJZ6Y6iwyLj8ZxWym6YqUwEno/kjMql536+fg3zEhUFVCErqWIbDcxujYrlWiMf49eOC/Q+n1MldAUbiI2bC0v/T9J5wixsKgCOz2NgnsySSPaaKItb3kMkYZia1AO68VEMlTdGondm6GhfeoK3kmqGZOC4/yJBzzkzQsU9BCgsxflpDcNasgt3dkOQ2Hqw84VYeW3jGF+WtpCUAmOspHQelfYGbEyNfbiHW8kj1tixlKbtqx8Zb9SqC6Rf6/GVv4VP/7C51evcGWP2KGTXoOek7pwnCCUTCWpHwvhB+ef3wCIYs1NDUIwIDAQAB",
+    "permissions": ["scripting"],
+    "host_permissions": ["https://s3.mishmarot.co.il/*"],
+    "background": { "service_worker": "background.js", "type": "module" },
+    "externally_connectable": {
+        "matches": [
+            "https://autoshift.co.il/*",
+            "https://www.autoshift.co.il/*",
+            "http://localhost/*"
+        ]
+    }
+}

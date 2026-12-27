@@ -11,6 +11,9 @@ from app.core.errors import AppError
 from app.services import default_constraints_service
 
 from app.parsers.yalam_parser import parse_yalam_html, parse_yalam_html_names
+from app.parsers.mishmarot_constraints_parser import (
+    MishmarotConstraintsPage, is_mishmarot_constraints_page, parse_mishmarot_constraints_page,
+)
 from app.parsers.mishmarot_parser import parse_mishmarot_html, parse_mishmarot_names, parse_mishmarot_notes
 from app.parsers.source_detection import detect_source
 
@@ -164,6 +167,7 @@ def process_external_constraints(
     Routes the HTML content to the appropriate parser, cross-references
     extracted IDs with the database, and writes the constraints. Flushes; the caller commits.
     With no source, it is detected from the HTML; the result names the source used.
+    A page that says which week it shows (Mishmarot's constraints page) must show the chosen one.
     """
     if source is None:
         source = detect_source(html_content)
@@ -185,16 +189,22 @@ def process_external_constraints(
             f"Parser for source '{source.value}' is not implemented yet.",
         )
 
+    constraints_page: Optional[MishmarotConstraintsPage] = None
+    parsed_notes: Optional[Dict[str, Optional[str]]] = None  # Yalam's export has no notes
     try:
         if source == ConstraintSource.YALAM:
             parsed_data = parse_yalam_html(html_content)
             external_names = parse_yalam_html_names(html_content)
+        elif is_mishmarot_constraints_page(html_content):
+            constraints_page = parse_mishmarot_constraints_page(html_content)
+            parsed_data = constraints_page.constraints
+            external_names = constraints_page.names
+            parsed_notes = constraints_page.notes
         else:
+            # The schedule page
             parsed_data = parse_mishmarot_html(html_content)
             external_names = parse_mishmarot_names(html_content)
-
-        # Weekly notes are currently only exported by Mishmarot
-        parsed_notes = parse_mishmarot_notes(html_content) if source == ConstraintSource.MISHMAROT else None
+            parsed_notes = parse_mishmarot_notes(html_content)
     except Exception as e:
         # The file isn't the export format we expect (wrong source selected, or a changed export)
         logger.exception(f"Failed to parse {source.value} file for location {location_id}")
@@ -204,9 +214,25 @@ def process_external_constraints(
             params={"source": source.value},
         ) from e
 
-    return import_parsed_constraints(
+    if constraints_page is not None:
+        page_week = constraints_page.week_start
+        if not page_week <= start_of_week <= page_week + timedelta(days=6):
+            raise AppError(
+                ErrorCode.IMPORT_WEEK_MISMATCH,
+                f"The page shows the week of {page_week}, not the week of {start_of_week}",
+                status_code=400,
+                params={"page_week": page_week.isoformat()},
+            )
+        # Any day of the week may be chosen; the marks count from its Sunday
+        start_of_week = page_week
+
+    result = import_parsed_constraints(
         db, source, parsed_data, parsed_notes, start_of_week, location_id, external_names
     )
+    if constraints_page is not None:
+        result["department"] = constraints_page.department
+        result["unrecognized_cells"] = constraints_page.unrecognized_cells
+    return result
 
 
 def import_parsed_constraints(

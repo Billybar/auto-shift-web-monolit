@@ -10,8 +10,10 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui
 import {
     AUTO_SOURCE, IMPORT_SOURCES, type SourceChoice, useImportConstraints,
 } from '@/features/constraints/hooks/useImportConstraints';
+import { useMishmarotSync } from '@/features/constraints/hooks/useMishmarotSync';
 import { useYalamSync } from '@/features/constraints/hooks/useYalamSync';
 import ImportResultView from './ImportResultView';
+import MishmarotSyncPanel from './MishmarotSyncPanel';
 import YalamSyncPanel from './YalamSyncPanel';
 
 export interface ImportConstraintsModalProps {
@@ -19,28 +21,30 @@ export interface ImportConstraintsModalProps {
     locationId: number;
 }
 
-type ImportTab = 'sync' | 'file';
+type ImportTab = 'sync' | 'mishmarot' | 'file';
 
 const TABS: { tab: ImportTab; label: string }[] = [
     { tab: 'sync', label: 'סנכרון מ-Yalam' },
+    { tab: 'mishmarot', label: 'סנכרון מ-Mishmarot' },
     { tab: 'file', label: 'העלאת קובץ' },
 ];
 
 /**
  * Imports a week of constraints from an external system: synced straight from Yalam with the
- * scheduler's saved login (the default tab), or from an uploaded HTML export. Mount it only while
- * open: each opening starts with an empty form.
+ * scheduler's saved login (the default tab), read from Mishmarot by the browser extension, or from an
+ * uploaded HTML export. Mount it only while open: each opening starts with an empty form.
  */
 export default function ImportConstraintsModal({ onClose, locationId }: ImportConstraintsModalProps) {
     const [tab, setTab] = useState<ImportTab>('sync');
     const fileImport = useImportConstraints(locationId);
     // Yalam is contacted only while its tab is shown
     const yalamSync = useYalamSync(locationId, tab === 'sync');
+    const mishmarotSync = useMishmarotSync(locationId, tab === 'mishmarot');
     const { file, source, setSource, weekStart, setWeekStart, chooseFile, submit, error } = fileImport;
     const isSubmitting = fileImport.isPending;
-    const isBusy = isSubmitting || yalamSync.isConnecting || yalamSync.isSyncing;
+    const isBusy = isSubmitting || yalamSync.isConnecting || yalamSync.isSyncing || mishmarotSync.isSyncing;
 
-    const result = tab === 'file' ? fileImport.result : yalamSync.result;
+    const result = { sync: yalamSync, mishmarot: mishmarotSync, file: fileImport }[tab].result;
 
     const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
         const picked = e.target.files?.[0];
@@ -82,7 +86,7 @@ export default function ImportConstraintsModal({ onClose, locationId }: ImportCo
                     <ImportResultView result={result} origin={tab} onClose={onClose} />
                 ) : (
                 <>
-                    {/* How to import: synced from Yalam, or an uploaded file */}
+                    {/* How to import: synced from Yalam or Mishmarot, or an uploaded file */}
                     <div className="px-6 pt-5">
                         <div role="tablist" className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
                             {TABS.map(({ tab: option, label }) => (
@@ -108,6 +112,8 @@ export default function ImportConstraintsModal({ onClose, locationId }: ImportCo
                     <div role="tabpanel" id="import-tab-panel" aria-labelledby={`import-tab-${tab}`}>
                     {tab === 'sync' ? (
                         <YalamSyncPanel sync={yalamSync} onClose={onClose} />
+                    ) : tab === 'mishmarot' ? (
+                        <MishmarotSyncPanel sync={mishmarotSync} onClose={onClose} />
                     ) : (
                     <form onSubmit={handleSubmit} className="p-6 space-y-5">
 

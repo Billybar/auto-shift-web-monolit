@@ -20,3 +20,6 @@ export const addDays = (dateStr: string, days: number): string => {
 
 /** The Sunday that starts next week, as 'YYYY-MM-DD'. On a Sunday this is the following Sunday. */
 export const upcomingSunday = (today: Date = new Date()): string => addDays(toDateStr(today), 7 - today.getDay());
+
+/** The Sunday that starts the week of a 'YYYY-MM-DD' date (the date itself on a Sunday). */
+export const sundayOf = (dateStr: string): string => addDays(dateStr, -new Date(`${dateStr}T00:00:00Z`).getUTCDay());

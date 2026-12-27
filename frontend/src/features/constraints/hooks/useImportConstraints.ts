@@ -30,11 +30,12 @@ export const htmlFileError = (file: File): string | null => {
 };
 
 // Nothing the user must read: every employee in the file (or the sync) was found and updated,
-// and each of them had at least one constraint
+// each of them had at least one constraint, and every mark was understood
 export const isCleanImport = (result: ImportConstraintsResult): boolean =>
     result.processed_employees_count > 0
     && result.missing_employees.length === 0
-    && result.no_constraints_employees.length === 0;
+    && result.no_constraints_employees.length === 0
+    && result.unrecognized_cells === 0;
 
 interface ImportRequest {
     file: File;

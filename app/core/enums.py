@@ -87,6 +87,7 @@ class ErrorCode(str, enum.Enum):
     IMPORT_SOURCE_NOT_DETECTED = "import_source_not_detected"
     IMPORT_NO_SHIFT_DEFINITIONS = "import_no_shift_definitions"
     IMPORT_PARSE_FAILED = "import_parse_failed"
+    IMPORT_WEEK_MISMATCH = "import_week_mismatch"
     POSITION_NAME_TAKEN = "position_name_taken"
     POSITION_IN_USE = "position_in_use"
     POSITION_INVALID = "position_invalid"
