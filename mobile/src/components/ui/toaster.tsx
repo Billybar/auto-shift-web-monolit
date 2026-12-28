@@ -8,7 +8,8 @@ import { VARIANT_STYLES } from './inline-alert';
 // Draws the toasts sent through `notify`, at the top of the screen. Mounted once in the root layout.
 // It is part of the app's window, so an open Modal (e.g. the Sheet) is drawn above it.
 export function Toaster() {
-  const toast = useSyncExternalStore(toastStore.subscribe, toastStore.getSnapshot);
+  // The third argument is the server's value: `eas update` also renders the web build to static HTML, and fails without it
+  const toast = useSyncExternalStore(toastStore.subscribe, toastStore.getSnapshot, () => null);
   const insets = useSafeAreaInsets();
 
   useEffect(() => {
