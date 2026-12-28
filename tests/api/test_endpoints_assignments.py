@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.core.enums import ConstraintType
-from app.core.models import ShiftDemand, WeeklyConstraint
+from app.core.models import ShiftDemand, WeeklyConstraint, WeeklyLongShift
 from app.engine.solver import ShiftOptimizer
 from tests.factories import admin_user, default_position, login_as, make_employee, make_location, make_position, make_shift, scheduler_user, employee_user 
 
@@ -918,3 +918,69 @@ def test_set_publication_of_a_location_out_of_scope_returns_404(client, db_sessi
 
     assert response.status_code == 404
     assert db_session.execute(select(ScheduleWeek)).first() is None
+
+
+# ==========================================
+# Auto-assign with long shifts
+# ==========================================
+
+
+@pytest.fixture
+def short_site(db_session):
+    """Two people who agreed to long shifts on Sunday, for its morning, evening and night."""
+    location = make_location(db_session)
+    general = default_position(location)
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    night = make_shift(db_session, location, "לילה", "23:00", "07:00")
+    for shift in (morning, evening, night):
+        db_session.add(ShiftDemand(
+            shift_definition_id=shift.id, day_of_week=0, position_id=general.id, required_employees=1,
+        ))
+    employees = [make_employee(db_session, location, [general], general) for _ in range(2)]
+    for employee, shift in zip(employees, (morning, night)):
+        db_session.add(WeeklyLongShift(employee_id=employee.id, group_id=shift.constraint_group_id, date=SUNDAY))
+    db_session.commit()
+    return location, general, evening, employees
+
+
+def test_auto_generate_uses_long_shifts_only_when_asked(client, db_session, short_site):
+    location, general, evening, (first, second) = short_site
+    login_as(app, admin_user())
+    url, week = f"/api/assignments/auto-generate/{location.id}", {"start_date": str(SUNDAY)}
+
+    off = client.post(url, params=week)
+    on = client.post(url, params={**week, "use_long_shifts": "true"})
+    app.dependency_overrides.clear()
+
+    assert off.status_code == on.status_code == 200
+    assert off.json()["long_covers"] == []
+    assert sum(slot["missing"] for slot in off.json()["unfilled_slots"]) == 1
+    body = on.json()
+    assert body["unfilled_slots"] == []
+    assert body["long_covers"] == [{
+        "shift_id": evening.id, "position_id": general.id, "date": str(SUNDAY), "employee_ids": [first.id, second.id],
+    }]
+    assert {(a["employee_id"], a["start_time"], a["end_time"]) for a in body["draft_assignments"]} == {
+        (first.id, "07:00", "19:00"), (second.id, "19:00", "07:00"),
+    }
+    assert db_session.execute(select(Assignment)).scalars().all() == [], "Nothing is saved"
+
+
+def test_auto_generate_keeps_a_frozen_long_pair_covering(client, db_session, short_site):
+    """Freezing the pair and running again, with the option off, leaves the evening covered."""
+    location, general, evening, _ = short_site
+    login_as(app, admin_user())
+    url, week = f"/api/assignments/auto-generate/{location.id}", {"start_date": str(SUNDAY)}
+    pair = client.post(url, params={**week, "use_long_shifts": "true"}).json()["draft_assignments"]
+    cards = [{key: value for key, value in card.items() if key != "location_id"} for card in pair]
+
+    response = client.post(url, params=week, json={
+        "assignments": cards,
+        "cards": [{key: card[key] for key in ("employee_id", "shift_id", "date")} for card in cards],
+    })
+    app.dependency_overrides.clear()
+
+    body = response.json()
+    assert body["draft_assignments"] == pair
+    assert body["unfilled_slots"] == [] and body["long_covers"] == []

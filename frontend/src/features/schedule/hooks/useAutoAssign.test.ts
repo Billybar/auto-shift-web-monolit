@@ -26,6 +26,7 @@ const engineResult = (overrides: Partial<AutoScheduleResult> = {}): AutoSchedule
     penalty_score: 4,
     draft_assignments: DRAFT,
     unfilled_slots: [],
+    long_covers: [],
     warnings: [],
     rule_breaks: [],
     ...overrides,
@@ -56,7 +57,7 @@ describe('useAutoAssign', () => {
         const { result, onDraft } = renderAutoAssign();
         await act(() => result.current.run());
 
-        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, undefined);
+        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, undefined, false);
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
         expect(result.current.issues).toEqual([]);
         expect(notify.success).toHaveBeenCalledWith('נמצא שיבוץ אופטימלי', expect.stringContaining('4'));
@@ -93,7 +94,7 @@ describe('useAutoAssign', () => {
         const { result, onDraft } = renderAutoAssign(DEMAND, FREEZE);
         await act(() => result.current.run());
 
-        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, FREEZE);
+        expect(generateAutoSchedule).toHaveBeenCalledWith(5, SUN, FREEZE, false);
         expect(onDraft).toHaveBeenCalledWith(DRAFT, `5|${SUN}`);
         // Both bend a request: one red alert, nothing yellow
         expect(result.current.issues).toHaveLength(1);
@@ -162,6 +163,73 @@ describe('useAutoAssign', () => {
         expect(items[0]).toMatch(/^emp 7: שתי משמרות ב.* \(לפי אילוץ "חייב"\)$/);
         expect(items[1]).toBe('emp 8: 6 משמרות, מעל המקסימום השבועי (5) (לפי אילוץ "חייב")');
         expect(items[2]).toMatch(/^.* · shift 1 · role 3: שובצו 1 מעל התקן, בגלל אילוצי "חייב"$/);
+    });
+
+    describe('long shifts', () => {
+        const NEXT_WEEK = '2026-12-06';
+        const COVER = { shift_id: 1, position_id: 3, date: SUN, employee_ids: [7, 8] };
+        const GAP = { shift_id: 1, position_id: 3, date: SUN, missing: 1 };
+
+        it('may be used only after the scheduler turns the option on, and stay on between runs', async () => {
+            vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult());
+            const { result } = renderAutoAssign();
+            expect(result.current.useLongShifts).toBe(false);
+
+            act(() => result.current.setUseLongShifts(true));
+            await act(() => result.current.run());
+            await act(() => result.current.run());
+
+            expect(vi.mocked(generateAutoSchedule).mock.calls).toEqual([[5, SUN, undefined, true], [5, SUN, undefined, true]]);
+            act(() => result.current.setUseLongShifts(false));
+            expect(result.current.useLongShifts).toBe(false);
+        });
+
+        it('are off again in another week, and stay off back in the first one', () => {
+            const { result, rerender } = renderAutoAssign();
+            act(() => result.current.setUseLongShifts(true));
+
+            rerender({ startDate: NEXT_WEEK });
+            expect(result.current.useLongShifts).toBe(false);
+            rerender({ startDate: SUN });
+            expect(result.current.useLongShifts).toBe(false);
+        });
+
+        it('lists each covered slot with the two who cover it', async () => {
+            vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({ long_covers: [COVER] }));
+            const { result } = renderAutoAssign();
+            act(() => result.current.setUseLongShifts(true));
+            await act(() => result.current.run());
+
+            expect(result.current.issues).toHaveLength(1);
+            const [covers] = result.current.issues;
+            expect(covers).toMatchObject({ variant: 'info', title: 'עמדה אחת מכוסה במשמרות ארוכות' });
+            expect(covers.message).toContain('ציון קנסות: 4');
+            expect(covers.items?.[0]).toMatch(/ · shift 1 · role 3: emp 7, ואז emp 8$/);
+        });
+
+        it('come after the empty slots that are left', async () => {
+            vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({ long_covers: [COVER, COVER], unfilled_slots: [GAP] }));
+            const { result } = renderAutoAssign();
+            act(() => result.current.setUseLongShifts(true));
+            await act(() => result.current.run());
+
+            const [gaps, covers] = result.current.issues;
+            expect(gaps.variant).toBe('warning');
+            expect(gaps.items).toBeUndefined();
+            expect(covers).toMatchObject({ variant: 'info', title: '2 עמדות מכוסות במשמרות ארוכות' });
+            expect(covers.message).toBeUndefined();
+        });
+
+        it('say so when no pair could cover an empty slot, only when the option is on', async () => {
+            vi.mocked(generateAutoSchedule).mockResolvedValue(engineResult({ unfilled_slots: [GAP] }));
+            const { result } = renderAutoAssign();
+            await act(() => result.current.run());
+            expect(result.current.issues[0].items).toBeUndefined();
+
+            act(() => result.current.setUseLongShifts(true));
+            await act(() => result.current.run());
+            expect(result.current.issues[0].items).toEqual([expect.stringMatching(/^לא נמצא זוג עובדים/)]);
+        });
     });
 
     it('reports a failed request', async () => {

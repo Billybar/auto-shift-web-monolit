@@ -14,6 +14,9 @@ interface ScheduleActions {
     onOpenRules: () => void;
     onAutoAssign: () => void;
     isGenerating: boolean;
+    // Whether auto-assign may cover slots that would stay empty with long shifts
+    useLongShifts: boolean;
+    onUseLongShiftsChange: (on: boolean) => void;
     onCheck: () => void;
     isChecking: boolean;
     onSave: () => void;
@@ -106,6 +109,8 @@ function ActionButtons({
     onOpenRules,
     onAutoAssign,
     isGenerating,
+    useLongShifts,
+    onUseLongShiftsChange,
     onCheck,
     isChecking,
     onSave,
@@ -145,6 +150,20 @@ function ActionButtons({
                 {!isGenerating && <Play size={18} />}
                 {isGenerating ? 'מריץ מנוע...' : 'שיבוץ אוטומטי'}
             </Button>
+
+            <label
+                title={'לשיבוץ האוטומטי: עמדה שתישאר ריקה תכוסה בשתי משמרות של 12 שעות, לפניה ואחריה.\nרק עובדים שסימנו "משמרת ארוכה" באילוצים, ורק כשאין מספיק עובדים.'}
+                className={`flex max-w-[7.5rem] items-center gap-2 text-xs leading-tight text-slate-700 ${isGenerating ? 'opacity-50' : 'cursor-pointer'}`}
+            >
+                <input
+                    type="checkbox"
+                    checked={useLongShifts}
+                    disabled={isGenerating}
+                    onChange={e => onUseLongShiftsChange(e.target.checked)}
+                    className="h-4 w-4 shrink-0 accent-violet-600"
+                />
+                השלמה במשמרות ארוכות
+            </label>
 
             {/* Check the board against the engine's rules */}
             <Button

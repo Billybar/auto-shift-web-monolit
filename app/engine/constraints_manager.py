@@ -5,6 +5,7 @@ from app.core.constants import PERSONAL_WEIGHTS
 from app.core.enums import ConstraintType, DoubleShiftPreference, ShiftCategory
 from app.engine.employee_history import EmployeeHistoricalState
 from app.engine.inputs import FreezeInput, LocationRulesInput, WeeklyConstraintInput
+from app.engine.long_shifts import frozen_spans, rest_between
 from app.engine.weights import personal_weight, resolve_weights, weekend_weight
 from typing import FrozenSet, Iterable, List, Dict, Optional, Sequence, Tuple
 
@@ -373,6 +374,9 @@ class ConstraintManager:
                     else:
                         self.model.Add(variable == 0)
 
+        # 5c. The same around frozen cards with edited hours, where the shift's own hours leave enough rest
+        self._add_rest_around_edited_cards()
+
         # 6. Max Work Streak (at most MAX_WORK_STREAK days in a row). The previous week's trailing
         # streak counts only when the location's rules say so (work_streak_scope ROLLING)
         for emp in self.employees:
@@ -409,6 +413,30 @@ class ConstraintManager:
                         self.model.Add(variable <= weekend_break)
                     else:
                         self.model.Add(variable == 0)
+
+    def _add_rest_around_edited_cards(self) -> None:
+        """
+        Keeps the employee's other shifts MIN_REST away from a frozen card's own hours (e.g. one worked
+        long). Only for pairs the shifts' hours allow: the others are in the rules already, so a break
+        isn't counted twice.
+        """
+        employee_ids = {emp.id for emp in self.employees}
+        for (emp_id, d, s), span in frozen_spans(self.freeze, self.timings).items():
+            own = (self.timings[s].start, self.timings[s].end)
+            if emp_id not in employee_ids or span == own or not 0 <= d < self.num_days:
+                continue
+            # A card is under 24 hours and starts by 03:59 the next day, so 3 days apart is always enough rest
+            for other_day in range(max(0, d - 2), min(self.num_days, d + 3)):
+                same_day = other_day == d
+                if same_day and emp_id not in self.double_ok:
+                    continue  # The daily limit keeps the day to one shift
+                for other, timing in self.timings.items():
+                    regular = (timing.start, timing.end)
+                    if (same_day and other == s) or rest_between(d, own, other_day, regular) < shift_timing.MIN_REST:
+                        continue
+                    if rest_between(d, span, other_day, regular) < shift_timing.MIN_REST:
+                        pair = sorted([(d, s), (other_day, other)])
+                        self._add_rest_pair(emp_id, *pair, not same_day or self.marks_per_day[(emp_id, d)] > 1)
 
     def _add_rest_pair(
         self, emp_id: int, first: Tuple[int, int], second: Tuple[int, int], marks_may_break: bool = True,

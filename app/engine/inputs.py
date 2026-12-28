@@ -5,7 +5,7 @@ app.core.enums, so the engine stays free of the DB and HTTP layers.
 """
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Dict, FrozenSet, Tuple
+from typing import Dict, FrozenSet, Optional, Tuple
 
 from app.core.enums import ConstraintType, WorkStreakScope
 
@@ -43,11 +43,17 @@ class LocationRulesInput:
 
 @dataclass(frozen=True)
 class EngineAssignment:
-    """One card on the board: the employee fills this role in this shift on day_idx."""
+    """
+    One card on the board: the employee fills this role in this shift on day_idx. start_time / end_time
+    are the card's own HH:MM hours, None for the shift's: a frozen card brings (and keeps) its own, and
+    the engine sets them on the cards it makes long.
+    """
     employee_id: int
     shift_id: int
     position_id: int
     day_idx: int
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -76,8 +82,13 @@ class FreezeInput:
     @cached_property
     def cards(self) -> Dict[Tuple[int, int, int], int]:
         """The frozen cards: (employee_id, day_idx, shift_id) -> position_id."""
+        return {key: a.position_id for key, a in self.frozen_board.items()}
+
+    @cached_property
+    def frozen_board(self) -> Dict[Tuple[int, int, int], EngineAssignment]:
+        """The frozen cards as they are on the board, own hours included: (employee_id, day_idx, shift_id) -> card."""
         return {
-            (a.employee_id, a.day_idx, a.shift_id): a.position_id
+            (a.employee_id, a.day_idx, a.shift_id): a
             for a in self.board
             if (a.employee_id, a.day_idx, a.shift_id) in self.single_cards
             or self.is_closed(a.employee_id, a.day_idx, a.shift_id, a.position_id)

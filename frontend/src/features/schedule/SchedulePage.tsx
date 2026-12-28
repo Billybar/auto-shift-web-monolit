@@ -278,6 +278,8 @@ export default function SchedulePage() {
                         onOpenRules: () => setRulesOpen(true),
                         onAutoAssign: autoAssign.run,
                         isGenerating: autoAssign.isGenerating,
+                        useLongShifts: autoAssign.useLongShifts,
+                        onUseLongShiftsChange: autoAssign.setUseLongShifts,
                         onCheck: handleCheckSchedule,
                         isChecking: scheduleCheck.isChecking,
                         onSave: () => void handleSaveSchedule(),

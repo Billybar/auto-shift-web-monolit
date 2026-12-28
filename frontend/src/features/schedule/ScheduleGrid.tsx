@@ -5,6 +5,7 @@ import { toCssColor } from '@/lib/color';
 import type { Assignment, Employee, Position, ShiftDayDemand, ShiftDefinition } from '@/types';
 import { demandKey } from './hooks/useWeeklyDemand';
 import type { DragPayload, Placement, SlotTarget } from './hooks/scheduleEdits';
+import { findLongShiftCovers } from './hooks/longShiftCover';
 import { buildRoleGroups, groupByCell, manualRowsKey } from './hooks/scheduleGridRows';
 import { toDateStr } from './hooks/scheduleWeek';
 import { dividerClass as shiftDividerClass, THIN_DIVIDER } from './hooks/shiftAppearance';
@@ -71,6 +72,12 @@ export default function ScheduleGrid({
     freeze,
 }: ScheduleGridProps) {
     const assignmentsByCell = useMemo(() => groupByCell(assignments), [assignments]);
+
+    // The empty slots two long cards cover
+    const longShiftCovers = useMemo(
+        () => findLongShiftCovers(shiftDefinitions, demandMap, assignments),
+        [shiftDefinitions, demandMap, assignments],
+    );
 
     // The read-only previous-day column (undefined: not shown)
     const prevDateStr = previousDay ? toDateStr(previousDay.date) : null;
@@ -256,6 +263,7 @@ export default function ScheduleGrid({
                                             background={background}
                                             cellAssignments={cellAssignments}
                                             required={required}
+                                            cover={longShiftCovers[cellKey]?.[slotIndex - cellAssignments.length]}
                                             employeesMap={employeesMap}
                                             employeeLabels={employeeLabels}
                                             issuesByPlacement={issuesByPlacement}

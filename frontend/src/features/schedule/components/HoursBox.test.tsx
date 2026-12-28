@@ -85,6 +85,20 @@ describe('HoursBox', () => {
             expect(timeInputs().start).toBeInTheDocument();
         });
 
+        it('opens with the hours on screen when they changed since it was mounted (auto-assign, a copy)', async () => {
+            const onSave = vi.fn();
+            const box = (end: string | null) => (
+                <HoursBox assignmentEndTime={end} defaultStartTime="07:00" defaultEndTime="15:00" onSave={onSave} />
+            );
+            const { rerender } = render(box(null));
+            rerender(box('19:00'));
+
+            await userEvent.click(screen.getByTitle('לחץ לעריכת שעות'));
+            fireEvent.keyDown(screen.getByDisplayValue('19:00'), { key: 'Enter' });
+
+            expect(onSave).not.toHaveBeenCalled();
+        });
+
         it('saves nothing when nothing changed', async () => {
             const { user, onSave } = renderBox();
             await user.click(screen.getByTitle('לחץ לעריכת שעות'));

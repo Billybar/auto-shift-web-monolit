@@ -711,6 +711,14 @@ export interface UnfilledSlot {
     missing: number;
 }
 
+// An empty slot two long cards cover, so it isn't in unfilled_slots
+export interface LongCover {
+    shift_id: number;
+    position_id: number;
+    date: string;
+    employee_ids: number[]; // The one who stays late, then the one who comes early
+}
+
 // Inputs the engine set aside, keyed on `code`
 export type AutoScheduleWarning =
     | { code: 'employee_skipped_no_positions'; employee_id: number }
@@ -732,6 +740,8 @@ export interface AutoScheduleResult {
     penalty_score: number | null; // Total penalties; lower is better
     draft_assignments: Assignment[]; // Empty when FAILED
     unfilled_slots: UnfilledSlot[];
+    // Only from a run that may use long shifts; the two cards are in the draft with their 12-hour times
+    long_covers: LongCover[];
     warnings: AutoScheduleWarning[];
     // The hard rules the draft breaks because "must work" marks win over them (by_must_work is set)
     rule_breaks: ScheduleViolation[];

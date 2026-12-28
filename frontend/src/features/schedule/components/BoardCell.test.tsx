@@ -161,6 +161,34 @@ describe('BoardCell', () => {
         });
     });
 
+    describe('an empty slot two long shifts cover', () => {
+        const cover: BoardCellProps['cover'] = [
+            { employeeId: 9, startTime: '07:00', endTime: '19:00' }, { employeeId: 4, startTime: '19:00', endTime: '07:00' },
+        ];
+
+        it('says so with the two names and hours, and offers no slot to remove', () => {
+            renderCell({ cellAssignments: [], cover, employeeLabels: new Map([[9, 'דנה ל.']]), onDrop: vi.fn(), onChangeSlots: vi.fn() });
+
+            const card = screen.getByText('מכוסה').parentElement!;
+            expect(card).toHaveTextContent('דנה ל.');
+            expect(card).toHaveTextContent('Emp #4');
+            expect(card).toHaveAttribute('title', [
+                'אין צורך בעובד: העמדה מכוסה בשתי משמרות ארוכות', 'דנה לוי: 07:00 - 19:00', 'Emp #4: 19:00 - 07:00',
+            ].join('\n'));
+            expect(screen.queryByRole('button')).not.toBeInTheDocument();
+        });
+
+        it('still takes someone dropped on it', () => {
+            const onDrop = vi.fn();
+            const payload: DragPayload = { type: 'FROM_SIDEBAR', employee_id: 4 };
+            const { container } = renderCell({ cellAssignments: [], cover, onDrop });
+
+            fireEvent.drop(container.querySelector('td')!, { dataTransfer: { getData: () => JSON.stringify(payload) } });
+
+            expect(onDrop).toHaveBeenCalledWith(payload, { shiftId: 1, date: '2026-11-29', positionId: 5, employeeId: null });
+        });
+    });
+
     describe('drag and drop', () => {
         const sidebarDrag: DragPayload = { type: 'FROM_SIDEBAR', employee_id: 4 };
         const dropOn = (target: Element, payload: DragPayload | null) =>

@@ -27,6 +27,8 @@ export interface EngineResultLines {
     breaks: string[];
     // One line per empty slot, by role and day
     gaps: string[];
+    // One line per slot two long shifts cover, with who works them
+    covers: string[];
     // The inputs the engine set aside
     notes: string[];
 }
@@ -41,6 +43,9 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
     const breaks = response.rule_breaks.map(issue => describeViolation(issue, names));
     const gaps = response.unfilled_slots.map(slot =>
         `${formatDayLabel(slot.date)} · ${shiftName(slot.shift_id)} · ${positionName(slot.position_id)}: חסרים ${slot.missing}`
+    );
+    const covers = response.long_covers.map(cover =>
+        `${formatDayLabel(cover.date)} · ${shiftName(cover.shift_id)} · ${positionName(cover.position_id)}: ${cover.employee_ids.map(employeeName).join(', ואז ')}`
     );
     const notes: string[] = [];
     for (const warning of response.warnings) {
@@ -65,7 +70,7 @@ export const describeEngineResult = (response: AutoScheduleResult, names: NameLo
                 break;
         }
     }
-    return { breaks, gaps, notes };
+    return { breaks, gaps, covers, notes };
 };
 
 // One stable empty list, so a render without alerts hands out the same value
@@ -84,8 +89,9 @@ interface AutoAssignOptions {
 
 /**
  * Runs the engine on the week and explains the outcome, in at most one alert per variant: the red one
- * (what the schedule bends) above the yellow one. The explanation stays until dismissed, the next run,
- * or a week or location change.
+ * (what the schedule bends), the yellow one, then the slots covered by long shifts. The explanation stays
+ * until dismissed, the next run, or a week or location change.
+ * `useLongShifts` is the scheduler's choice for the next runs of this week: off until they turn it on.
  */
 export function useAutoAssign({ locationId, startDate, demandMap, names, freeze, onDraft }: AutoAssignOptions) {
     const [isGenerating, setIsGenerating] = useState(false);
@@ -97,6 +103,13 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
         setShown({ key: boardKey, issues: [] });
     }
     const issues = shown.key === boardKey ? shown.issues : NO_ISSUES;
+
+    // The board whose runs may use long shifts; any other week or location starts with the option off
+    const [longShiftsKey, setLongShiftsKey] = useState<string | null>(null);
+    if (longShiftsKey !== null && longShiftsKey !== boardKey) {
+        setLongShiftsKey(null);
+    }
+    const useLongShifts = longShiftsKey === boardKey;
 
     const run = async () => {
         if (!locationId) return;
@@ -118,7 +131,7 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
         try {
             setIsGenerating(true);
             setIssues([]);
-            const response = await generateAutoSchedule(locationId, startDate, freeze);
+            const response = await generateAutoSchedule(locationId, startDate, freeze, useLongShifts);
 
             // The board keeps its assignments; explain why nothing was found. Every hard rule gives way
             // to "must work" marks, so only the time limit should fail a run; 'infeasible' is a guard
@@ -141,8 +154,11 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
 
             // Total penalties; lower is better
             const score = `ציון קנסות: ${response.penalty_score ?? '—'} (נמוך יותר = טוב יותר). השיבוץ עדיין לא נשמר.`;
-            const { breaks, gaps, notes } = describeEngineResult(response, names, !!freeze);
-            if (breaks.length > 0 || gaps.length > 0 || notes.length > 0) {
+            const { breaks, gaps, covers, notes } = describeEngineResult(response, names, !!freeze);
+            if (useLongShifts && gaps.length > 0 && covers.length === 0) {
+                notes.push('לא נמצא זוג עובדים שיכול לכסות עמדה ריקה במשמרות ארוכות: צריך שניים שסימנו "משמרת ארוכה", אחד במשמרת שלפניה ואחד במשמרת שאחריה, באותו תפקיד.');
+            }
+            if (breaks.length > 0 || gaps.length > 0 || covers.length > 0 || notes.length > 0) {
                 // Partial success the user must read: stays above the grid. The score goes on the first alert
                 const shownIssues: EngineIssue[] = [];
                 if (breaks.length > 0) {
@@ -161,6 +177,14 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
                         ...(gaps.length > 0 ? { details: { label: 'פירוט העמדות הריקות', items: gaps } } : {}),
                     });
                 }
+                if (covers.length > 0) {
+                    shownIssues.push({
+                        variant: 'info',
+                        title: covers.length === 1 ? 'עמדה אחת מכוסה במשמרות ארוכות' : `${covers.length} עמדות מכוסות במשמרות ארוכות`,
+                        ...(shownIssues.length > 0 ? {} : { message: score }),
+                        items: covers,
+                    });
+                }
                 setIssues(shownIssues);
                 return;
             }
@@ -174,5 +198,12 @@ export function useAutoAssign({ locationId, startDate, demandMap, names, freeze,
         }
     };
 
-    return { run, isGenerating, issues, dismissIssues: () => setShown({ key: boardKey, issues: [] }) };
+    return {
+        run,
+        isGenerating,
+        issues,
+        dismissIssues: () => setShown({ key: boardKey, issues: [] }),
+        useLongShifts,
+        setUseLongShifts: (on: boolean) => setLongShiftsKey(on ? boardKey : null),
+    };
 }

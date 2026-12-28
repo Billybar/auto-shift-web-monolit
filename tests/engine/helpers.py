@@ -42,6 +42,7 @@ def solve(
     max_time_seconds: float = 10.0,
     freeze: Optional[FreezeInput] = None,
     rules: Optional[LocationRulesInput] = None,
+    long_cells: Iterable[Tuple[int, int, int]] = (),
 ) -> SolveResult:
     """
     Runs the full two-phase solve.
@@ -59,7 +60,7 @@ def solve(
     optimizer = ShiftOptimizer(
         employees, shifts, weights, full_demand, positions, primary,
         weekly_constraints=constraints, num_days=num_days, max_time_seconds=max_time_seconds, num_workers=4,
-        freeze=freeze, rules=rules, other_positions=other,
+        freeze=freeze, rules=rules, other_positions=other, long_cells=long_cells,
     )
     return optimizer.solve(settings or {}, states or {})
 

@@ -553,7 +553,7 @@ class DraftAssignment(BaseModel):
     shift_id: int
     position_id: int
     date: date
-    # Only on frozen cards: the row's own hours, as sent
+    # The card's own hours, null for its shift's: a frozen card's as sent, or those of a card made long
     start_time: Optional[str] = None
     end_time: Optional[str] = None
 
@@ -562,6 +562,17 @@ class UnfilledSlot(BaseModel):
     position_id: int
     date: date
     missing: int
+
+class LongCover(BaseModel):
+    """
+    A slot that needs nobody because two employees who agreed to a long shift cover it from the shifts
+    around it (only with use_long_shifts). It isn't in unfilled_slots.
+    """
+    shift_id: int
+    position_id: int
+    date: date
+    # The one who stays late, then the one who comes early
+    employee_ids: List[int]
 
 class EmployeeSkippedWarning(BaseModel):
     """Active employee with no active role: left out of auto-assign."""
@@ -696,6 +707,7 @@ class AutoScheduleResponse(BaseModel):
     penalty_score: Optional[int] = None
     draft_assignments: List[DraftAssignment] = []
     unfilled_slots: List[UnfilledSlot] = []
+    long_covers: List[LongCover] = []
     warnings: List[AutoScheduleWarning] = []
     # The hard rules the draft breaks because MUST_WORK marks win over them (by_must_work is set)
     rule_breaks: List[ScheduleViolation] = []

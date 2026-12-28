@@ -10,6 +10,7 @@ type Actions = NonNullable<ComponentProps<typeof ScheduleToolbar>['actions']>;
 const renderToolbar = (overrides: Partial<Actions> = {}) => {
     const actions: Actions = {
         isPublished: false, canTuneWeights: true, isGenerating: false, isChecking: false, isSaving: false, isUpdatingPublication: false,
+        useLongShifts: false, onUseLongShiftsChange: vi.fn(),
         onTuneWeights: vi.fn(), onOpenRules: vi.fn(), onAutoAssign: vi.fn(), onCheck: vi.fn(), onSave: vi.fn(), onPublish: vi.fn(), onUnpublish: vi.fn(),
         onOpenCopies: vi.fn(), copiesUsage: '1/2',
         ...overrides,
@@ -41,6 +42,23 @@ describe('ScheduleToolbar scheduling rules', () => {
         const { onOpenRules } = renderToolbar();
         await userEvent.click(screen.getByRole('button', { name: 'כללי שיבוץ' }));
         expect(onOpenRules).toHaveBeenCalled();
+    });
+});
+
+describe('ScheduleToolbar long shifts', () => {
+    const option = () => screen.getByRole('checkbox', { name: 'השלמה במשמרות ארוכות' });
+
+    it('is a choice for auto-assign, off until ticked', async () => {
+        const { onUseLongShiftsChange } = renderToolbar();
+        expect(option()).not.toBeChecked();
+        await userEvent.click(option());
+        expect(onUseLongShiftsChange).toHaveBeenCalledWith(true);
+    });
+
+    it("can't change during a run", () => {
+        renderToolbar({ useLongShifts: true, isGenerating: true });
+        expect(option()).toBeChecked();
+        expect(option()).toBeDisabled();
     });
 });
 

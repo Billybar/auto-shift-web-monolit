@@ -29,6 +29,9 @@ export default function HoursBox({
 
     const handleClick = (e: MouseEvent) => {
         e.stopPropagation(); // prevent drag or other interactions
+        // Start from the hours on screen: they may have changed since the chip was mounted (auto-assign, a copy)
+        setStartInput(displayStart);
+        setEndInput(displayEnd);
         setIsEditing(true);
     };
 

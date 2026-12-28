@@ -1,8 +1,8 @@
 import logging
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from pydantic import TypeAdapter
 from sqlalchemy import and_, or_, select
@@ -95,15 +95,13 @@ def _weekend_history(db: Session, location_id: int, start_date: date) -> Dict[in
     return history
 
 
-def calculate_historical_states(
-    db: Session, location_id: int, start_date: date, honor_overrides: bool = False
-) -> Dict[int, EmployeeHistoricalState]:
+def calculate_historical_states(db: Session, location_id: int, start_date: date) -> Dict[int, EmployeeHistoricalState]:
     """
     Calculates the historical state of all employees in a given location from the 7 days
     preceding the start_date: the streak of worked days, the nights worked in a row at the end,
     the short rests in a row at the end, when their last shift ended, and their shifts per role.
-    Read from the shifts' hours, not their names.
-    With honor_overrides, a row's own start/end time (when set) gives when it ended.
+    Read from the shifts' hours, not their names; a card's own start/end time (when set, e.g. one
+    worked long) gives when it started and ended.
     The weekends worked in a row and the weekend shifts of the previous weeks come from _weekend_history.
     Raises InvalidShiftHours for a shift whose hours are invalid.
     """
@@ -126,11 +124,7 @@ def calculate_historical_states(
 
     def span_of(a: models.Assignment) -> Tuple[int, int]:
         """(start, end) in minutes from 00:00 of start_date, so a Saturday night shift ending at 07:00 ends at +420."""
-        timing = timings[a.shift_id]
-        start, end = (
-            shift_timing.placement_span(timing, a.start_time, a.end_time) if honor_overrides
-            else (timing.start, timing.end)
-        )
+        start, end = shift_timing.placement_span(timings[a.shift_id], a.start_time, a.end_time)
         offset = (a.date - start_date).days * shift_timing.MINUTES_PER_DAY
         return offset + start, offset + end
 
@@ -177,6 +171,8 @@ class WeekInputs:
     states: Dict[int, EmployeeHistoricalState]
     # The location's hard rules; the solver and the checker both read this one
     rules: LocationRulesInput
+    # (employee_id, day_idx, shift_id) of the long-shift marks; empty unless the run may use them
+    long_cells: FrozenSet[Tuple[int, int, int]] = field(default_factory=frozenset)
 
 
 def _load_week_inputs(
@@ -185,14 +181,14 @@ def _load_week_inputs(
     start_date: date,
     extra_employee_ids: Iterable[int] = (),
     require_staff: bool = True,
-    honor_overrides: bool = False,
+    use_long_shifts: bool = False,
 ) -> WeekInputs:
     """
     Loads the week's inputs for the location's active employees, plus `extra_employee_ids`
     (employees who left but are still on the board).
     With require_staff, raises SCHEDULE_NO_ACTIVE_EMPLOYEES / SCHEDULE_NO_STAFFABLE_EMPLOYEES when
     there is no one to schedule. Raises SHIFT_INVALID_HOURS for a shift with invalid hours.
-    honor_overrides is passed on to calculate_historical_states.
+    use_long_shifts loads the employees' long-shift marks too (long_cells).
     """
     end_date = start_date + timedelta(days=NUM_DAYS - 1)
 
@@ -248,7 +244,7 @@ def _load_week_inputs(
     # solver; the carryover from the previous week reads them too
     try:
         shift_timing.build_timings(shifts)
-        calculated_states = calculate_historical_states(db, location_id, start_date, honor_overrides=honor_overrides)
+        calculated_states = calculate_historical_states(db, location_id, start_date)
     except shift_timing.InvalidShiftHours as e:
         raise AppError(
             ErrorCode.SHIFT_INVALID_HOURS,
@@ -275,7 +271,7 @@ def _load_week_inputs(
     # --- Weekly Constraints (employee requests/blocks), as day indexes (0-6) for OR-Tools ---
     # Saved marks of submitted weeks, and the employee's defaults for weeks they haven't submitted
     emp_ids = [e.id for e in employees]
-    db_constraints, _ = default_constraints_service.effective_constraints(db, emp_ids, start_date, end_date)
+    db_constraints, using_defaults = default_constraints_service.effective_constraints(db, emp_ids, start_date, end_date)
     # Each row covers a constraints-board row: expand it to the group's current shifts in this location
     shifts_by_group: Dict[int, List[int]] = {}
     for s in shifts:
@@ -291,6 +287,17 @@ def _load_week_inputs(
         # A group without shifts here (kept as history, or the employee moved location) applies to nothing
         if c.group_id in shifts_by_group
     ]
+
+    # --- Long-shift marks: consent only, so they reach the engine only when the run asks for them ---
+    long_cells: FrozenSet[Tuple[int, int, int]] = frozenset()
+    if use_long_shifts:
+        long_marks = default_constraints_service.effective_long_shifts(
+            db, emp_ids, start_date, end_date, db_constraints, using_defaults,
+        )
+        long_cells = frozenset(
+            (mark.employee_id, (mark.date - start_date).days, shift_id)
+            for mark in long_marks for shift_id in shifts_by_group.get(mark.group_id, ())
+        )
 
     # --- Employee States (carryover from the previous week, calculated above) ---
     employee_states_dict = {
@@ -309,6 +316,7 @@ def _load_week_inputs(
         weekly_constraints=weekly_constraints,
         states=employee_states_dict,
         rules=rules,
+        long_cells=long_cells,
     )
 
 
@@ -351,7 +359,9 @@ def _freeze_input(freeze: schemas.AutoScheduleFreeze, start_date: date) -> Optio
         return None
     return FreezeInput(
         board=tuple(
-            EngineAssignment(a.employee_id, a.shift_id, a.position_id, (a.date - start_date).days)
+            EngineAssignment(
+                a.employee_id, a.shift_id, a.position_id, (a.date - start_date).days, a.start_time, a.end_time,
+            )
             for a in freeze.assignments
         ),
         rows=frozenset((r.shift_id, r.position_id) for r in freeze.rows),
@@ -362,7 +372,11 @@ def _freeze_input(freeze: schemas.AutoScheduleFreeze, start_date: date) -> Optio
 
 
 def generate_weekly_schedule(
-    db: Session, location_id: int, start_date: date, freeze: Optional[schemas.AutoScheduleFreeze] = None
+    db: Session,
+    location_id: int,
+    start_date: date,
+    freeze: Optional[schemas.AutoScheduleFreeze] = None,
+    use_long_shifts: bool = False,
 ) -> schemas.AutoScheduleResponse:
     """
     Orchestrates the schedule process:
@@ -372,6 +386,9 @@ def generate_weekly_schedule(
 
     With a freeze, its frozen cards come back in the draft as sent and the engine schedules the
     rest around them. Raises SyncValidationError when its board is one Smart Sync would reject.
+
+    With use_long_shifts, a slot that would stay empty may be covered by two employees who agreed to
+    a long shift: their cards come back with 12-hour times, and the slot in long_covers.
     """
     num_days = NUM_DAYS
 
@@ -380,7 +397,7 @@ def generate_weekly_schedule(
     if freeze is not None:
         validate_board(db, location_id, start_date, freeze.assignments)
         frozen = _freeze_input(freeze, start_date)
-    inputs = _load_week_inputs(db, location_id, start_date)
+    inputs = _load_week_inputs(db, location_id, start_date, use_long_shifts=use_long_shifts)
 
     # --- 2. Run Engine ---
     logger.info(f"Starting optimization for location {location_id} with {len(inputs.employees)} employees")
@@ -398,35 +415,27 @@ def generate_weekly_schedule(
         num_workers=config.SOLVER_NUM_WORKERS,
         freeze=frozen,
         rules=inputs.rules,
+        long_cells=inputs.long_cells,
     )
     result = optimizer.solve(inputs.settings, inputs.states)
     logger.info(
         f"Optimization finished: {result.status}, penalty {result.penalty}, "
-        f"unfilled slots {sum(u.missing for u in result.unfilled)}"
+        f"unfilled slots {sum(u.missing for u in result.unfilled)}, covered by long shifts {len(result.long_covers)}"
     )
 
     # --- 3. Map the result ---
     def day(idx: int) -> date:
         return start_date + timedelta(days=idx)
 
-    # Frozen cards keep their own hours; a card the engine placed uses its shift's
-    sent_hours: Dict[Tuple[int, int, int], Tuple[Optional[str], Optional[str]]] = {}
-    if frozen is not None:
-        for a in freeze.assignments:
-            key = (a.employee_id, (a.date - start_date).days, a.shift_id)
-            if key in frozen.cards:
-                sent_hours[key] = (a.start_time, a.end_time)
-
     def draft_row(a: EngineAssignment) -> schemas.DraftAssignment:
-        start_time, end_time = sent_hours.get((a.employee_id, a.day_idx, a.shift_id), (None, None))
         return schemas.DraftAssignment(
             location_id=location_id,
             employee_id=a.employee_id,
             shift_id=a.shift_id,
             position_id=a.position_id,
             date=day(a.day_idx),
-            start_time=start_time,
-            end_time=end_time,
+            start_time=a.start_time,
+            end_time=a.end_time,
         )
 
     warnings: List[schemas.AutoScheduleWarning] = [
@@ -458,8 +467,7 @@ def generate_weekly_schedule(
     if result.assignments:
         check = check_schedule(
             [
-                Placement(a.employee_id, a.shift_id, a.day_idx, a.position_id,
-                          *sent_hours.get((a.employee_id, a.day_idx, a.shift_id), (None, None)))
+                Placement(a.employee_id, a.shift_id, a.day_idx, a.position_id, a.start_time, a.end_time)
                 for a in result.assignments
             ],
             shifts=inputs.shifts,
@@ -490,6 +498,13 @@ def generate_weekly_schedule(
         unfilled_slots=[
             schemas.UnfilledSlot(shift_id=u.shift_id, position_id=u.position_id, date=day(u.day_idx), missing=u.missing)
             for u in sorted(result.unfilled, key=lambda u: (u.day_idx, u.shift_id, u.position_id))
+        ],
+        long_covers=[
+            schemas.LongCover(
+                shift_id=c.shift_id, position_id=c.position_id, date=day(c.day_idx),
+                employee_ids=[c.first[0], c.last[0]],
+            )
+            for c in sorted(result.long_covers, key=lambda c: (c.day_idx, c.shift_id, c.position_id, c.first, c.last))
         ],
         warnings=warnings,
         rule_breaks=rule_breaks,
@@ -532,7 +547,6 @@ def check_weekly_schedule(
         db, location_id, start_date,
         extra_employee_ids={a.employee_id for a in items},
         require_staff=False,
-        honor_overrides=True,
     )
 
     placements = []

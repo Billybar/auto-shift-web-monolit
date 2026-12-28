@@ -544,7 +544,7 @@ describe('SchedulePage', () => {
                 status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
                 unfilled_slots: [{ shift_id: MORNING.id, position_id: GUARD.id, date: start, missing: 1 }],
                 warnings: [{ code: 'min_shifts_lowered', employee_id: DANA.id, requested: 4, applied: 2 }],
-                rule_breaks: [],
+                rule_breaks: [], long_covers: [],
             }));
             const { user } = renderPage();
 
@@ -579,7 +579,7 @@ describe('SchedulePage', () => {
             ]);
             vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
                 status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
-                unfilled_slots: [], warnings: [], rule_breaks: [],
+                unfilled_slots: [], long_covers: [], warnings: [], rule_breaks: [],
             }));
             const { user } = renderPage();
             const run = async (times: number) => {
@@ -595,12 +595,12 @@ describe('SchedulePage', () => {
             const { startDate, assignments } = loadedWeek();
             expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, {
                 assignments, rows: [{ shift_id: MORNING.id, position_id: GUARD.id }], dates: [], employee_ids: [DANA.id], cards: [],
-            });
+            }, false);
 
             await user.click(screen.getByRole('button', { name: 'ביטול הקפאה' }));
             expect(screen.queryByText(/מוקפא:/)).not.toBeInTheDocument();
             await run(2);
-            expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, undefined);
+            expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, undefined, false);
         });
 
         it('freezes a single chip, whose lock goes when the chip is removed', async () => {
@@ -609,7 +609,7 @@ describe('SchedulePage', () => {
             ]);
             vi.mocked(generateAutoSchedule).mockImplementation(async (_location, start) => ({
                 status: 'OPTIMAL', failure_reason: null, penalty_score: 0, draft_assignments: [savedShift(start)],
-                unfilled_slots: [], warnings: [], rule_breaks: [],
+                unfilled_slots: [], long_covers: [], warnings: [], rule_breaks: [],
             }));
             const { user } = renderPage();
 
@@ -622,7 +622,7 @@ describe('SchedulePage', () => {
             expect(generateAutoSchedule).toHaveBeenLastCalledWith(LOCATION, startDate, {
                 assignments, rows: [], dates: [], employee_ids: [],
                 cards: [{ employee_id: DANA.id, shift_id: MORNING.id, date: assignments[0].date }],
-            });
+            }, false);
 
             await user.click(screen.getByRole('button', { name: 'הסר עובד' }));
             expect(screen.queryByText(/מוקפא:/)).not.toBeInTheDocument();

@@ -1,6 +1,7 @@
 import datetime
 
 import pytest
+from sqlalchemy import select
 
 from app.core.models import Assignment, EmployeeDefaultLongShift, ShiftDemand, WeeklyConstraint, WeeklyLongShift
 from app.core.enums import ConstraintType, ErrorCode, WorkStreakScope
@@ -222,7 +223,7 @@ def test_auto_assign_respects_the_defaults_of_an_unsubmitted_week(db_session):
 
 
 def test_long_shift_marks_do_not_reach_the_engine(db_session):
-    """Agreeing to a long shift is consent for the scheduler: the engine's inputs stay the same."""
+    """Agreeing to a long shift is consent: without use_long_shifts the engine's inputs stay the same."""
     today = datetime.date.today()
     week = today + datetime.timedelta(days=7 - (today.weekday() + 1) % 7)
     location = make_location(db_session)
@@ -238,7 +239,7 @@ def test_long_shift_marks_do_not_reach_the_engine(db_session):
 
     def engine_inputs():
         inputs = _load_week_inputs(db_session, location.id, week)
-        return inputs.weekly_constraints, inputs.settings, inputs.states, inputs.demand, inputs.rules
+        return inputs.weekly_constraints, inputs.settings, inputs.states, inputs.demand, inputs.rules, inputs.long_cells
 
     before = engine_inputs()
     db_session.add(WeeklyLongShift(employee_id=saver.id, group_id=morning.constraint_group_id, date=week))
@@ -249,6 +250,104 @@ def test_long_shift_marks_do_not_reach_the_engine(db_session):
 
     assert engine_inputs() == before
     assert len(before[0]) == 1
+
+
+def _short_day(db, week):
+    """Two employees for a morning, an evening and a night on `week`'s Sunday (06:45 / 14:45 / 22:45)."""
+    location = make_location(db)
+    general = default_position(location)
+    shifts = [
+        make_shift(db, location, "בוקר", "06:45", "15:00"),
+        make_shift(db, location, "ערב", "14:45", "23:00"),
+        make_shift(db, location, "לילה", "22:45", "07:00"),
+    ]
+    for shift in shifts:
+        db.add(ShiftDemand(shift_definition_id=shift.id, day_of_week=0, position_id=general.id, required_employees=1))
+    employees = [make_employee(db, location, [general], general) for _ in range(2)]
+    db.flush()
+    return location, shifts, employees
+
+
+def _next_sunday():
+    today = datetime.date.today()
+    return today + datetime.timedelta(days=7 - (today.weekday() + 1) % 7)
+
+
+def test_long_shifts_cover_the_empty_evening_when_asked(db_session):
+    """
+    One employee agreed in their saved week and the other in their default one. Only a run that may use
+    long shifts reads the marks; its draft passes the schedule check.
+    """
+    week = _next_sunday()
+    location, (morning, evening, night), (saver, on_defaults) = _short_day(db_session, week)
+    db_session.add(WeeklyConstraint(
+        employee_id=saver.id, group_id=morning.constraint_group_id, date=week, constraint_type=ConstraintType.PREFER_TO,
+    ))
+    db_session.add(WeeklyLongShift(employee_id=saver.id, group_id=morning.constraint_group_id, date=week))
+    db_session.add(EmployeeDefaultLongShift(
+        employee_id=on_defaults.id, group_id=night.constraint_group_id, day_of_week=0,
+    ))
+    db_session.flush()
+
+    off = generate_weekly_schedule(db_session, location.id, week)
+    on = generate_weekly_schedule(db_session, location.id, week, use_long_shifts=True)
+
+    assert sum(u.missing for u in off.unfilled_slots) == 1 and off.long_covers == []
+    assert all(a.start_time is None and a.end_time is None for a in off.draft_assignments)
+    assert on.unfilled_slots == []
+    assert [(a.employee_id, a.shift_id, a.start_time, a.end_time) for a in on.draft_assignments] == [
+        (saver.id, morning.id, "07:00", "19:00"), (on_defaults.id, night.id, "19:00", "07:00"),
+    ]
+    assert [(c.shift_id, c.date, c.employee_ids) for c in on.long_covers] == [
+        (evening.id, week, [saver.id, on_defaults.id]),
+    ]
+    assert on.rule_breaks == []
+    board = [
+        schemas.AssignmentCreate(**a.model_dump(include={
+            "employee_id", "shift_id", "position_id", "date", "start_time", "end_time",
+        }))
+        for a in on.draft_assignments
+    ]
+    assert check_weekly_schedule(db_session, location.id, week, board).violations == []
+
+
+def test_long_marks_of_a_merged_row_cover_each_of_its_shifts(db_session):
+    """A mark is on a constraints-board row, so it counts for every shift of the row."""
+    week = _next_sunday()
+    location, (morning, _, _), (first, _) = _short_day(db_session, week)
+    twin = make_shift(db_session, location, "בוקר ב", "06:45", "15:00")
+    twin.constraint_group = morning.constraint_group
+    db_session.add(EmployeeDefaultLongShift(employee_id=first.id, group_id=morning.constraint_group_id, day_of_week=0))
+    db_session.flush()
+
+    inputs = _load_week_inputs(db_session, location.id, week, use_long_shifts=True)
+
+    assert inputs.long_cells == {(first.id, 0, morning.id), (first.id, 0, twin.id)}
+    assert _load_week_inputs(db_session, location.id, week).long_cells == frozenset()
+
+
+def test_auto_assign_reads_last_weeks_edited_hours(db_session):
+    """
+    Saturday's evening was worked until 07:00 on Sunday (edited hours), so Sunday's morning would
+    follow it with no rest. By the shift's own hours there would be enough.
+    """
+    location = make_location(db_session)
+    general = default_position(location)
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00")
+    evening = make_shift(db_session, location, "ערב", "15:00", "23:00")
+    employee = make_employee(db_session, location, [general], general)
+    db_session.add(ShiftDemand(shift_definition_id=morning.id, day_of_week=0, position_id=general.id, required_employees=1))
+    _worked(db_session, location, employee, evening, SATURDAY)
+    db_session.flush()
+
+    regular = generate_weekly_schedule(db_session, location.id, SUNDAY)
+    db_session.execute(select(Assignment)).scalar_one().end_time = "07:00"
+    db_session.flush()
+    edited = generate_weekly_schedule(db_session, location.id, SUNDAY)
+
+    assert len(regular.draft_assignments) == 1
+    assert edited.draft_assignments == []
+    assert calculate_historical_states(db_session, location.id, SUNDAY)[employee.id].last_shift_end == 7 * 60
 
 
 def _six_days_last_week_then_six_this_week(db, scope):

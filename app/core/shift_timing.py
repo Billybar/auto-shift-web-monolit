@@ -23,6 +23,12 @@ NIGHT_START = 21 * 60
 MIN_REST = 7 * 60 + 45
 SHORT_REST = 10 * 60
 
+# The hours of a long shift: two of them cover a whole day (07:00–19:00 and 19:00–07:00)
+LONG_SHIFT = 12 * 60
+# How far shifts may overlap (handover time, e.g. 14:45 / 15:00), and how much later than its shift a
+# long card may start, when a long pair covers the shift between them
+LONG_SHIFT_TOLERANCE = 60
+
 # The most days an employee works in a row, counting the end of the previous week
 MAX_WORK_STREAK = 6
 
@@ -80,6 +86,19 @@ class RestRules:
     same_day_soft: List[Tuple[int, int, int]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class LongCover:
+    """
+    Three shifts of one work day where the middle one needs nobody when the other two are worked long:
+    `first` until the handover and `last` from it. Spans are (start, end) in minutes after 00:00 of the day.
+    """
+    first_id: int
+    covered_id: int
+    last_id: int
+    first_span: Tuple[int, int]
+    last_span: Tuple[int, int]
+
+
 def parse_clock(value: Any) -> int:
     """Minutes after midnight of an HH:MM time. Raises ValueError for anything else."""
     match = _CLOCK.fullmatch(value.strip()) if isinstance(value, str) else None
@@ -101,7 +120,13 @@ def normalize_clock(value: Any) -> Any:
         minutes = parse_clock(value)
     except ValueError:
         raise ValueError("time must be HH:MM, e.g. 07:00") from None
-    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+    return format_clock(minutes)
+
+
+def format_clock(minutes: int) -> str:
+    """The HH:MM clock time of `minutes` after 00:00 of any day (1860 -> '07:00')."""
+    clock = minutes % MINUTES_PER_DAY
+    return f"{clock // 60:02d}:{clock % 60:02d}"
 
 
 def category_of(clock_start: int) -> ShiftCategory:
@@ -206,6 +231,44 @@ def rest_rules(timings: Iterable[ShiftTiming]) -> RestRules:
                     soft.append((first.shift_id, second.shift_id, day_offset))
         day_offset += 1
     return RestRules(hard=hard, soft=soft, same_day_hard=same_day_hard, same_day_soft=same_day_soft)
+
+
+def can_open_cover(first: ShiftTiming, covered: ShiftTiming) -> bool:
+    """True when `first` comes right before `covered` on the work day, so staying late in it can cover its start."""
+    return first.start < covered.start and first.end <= covered.start + LONG_SHIFT_TOLERANCE
+
+
+def can_close_cover(last: ShiftTiming, covered: ShiftTiming) -> bool:
+    """True when `last` comes right after `covered` on the work day, so coming early to it can cover its end."""
+    return last.start > covered.start and last.start >= covered.end - LONG_SHIFT_TOLERANCE
+
+
+def long_covers(timings: Iterable[ShiftTiming]) -> List[LongCover]:
+    """
+    Every way two LONG_SHIFT cards of one work day cover the shift between them. The handover is
+    LONG_SHIFT before the end of the last shift, so morning / evening / night shifts give 07:00–19:00
+    and 19:00–07:00, also where they overlap by a few minutes (06:45, 14:45, 22:45): the previous
+    night stays until its end, so nothing is left open. Read from the hours only.
+    """
+    timings = sorted(timings, key=lambda t: (t.start, t.shift_id))
+    covers = []
+    for covered in timings:
+        for first in timings:
+            if not can_open_cover(first, covered):
+                continue
+            for last in timings:
+                if not can_close_cover(last, covered):
+                    continue
+                handover = last.end - LONG_SHIFT
+                start = max(first.start, handover - LONG_SHIFT)
+                if not first.end < handover < last.start:
+                    continue  # One of the two is a long shift already, or too far from the other
+                if start > first.start + LONG_SHIFT_TOLERANCE or start > covered.start or last.end < covered.end:
+                    continue
+                covers.append(LongCover(
+                    first.shift_id, covered.shift_id, last.shift_id, (start, handover), (handover, last.end),
+                ))
+    return covers
 
 
 def is_weekend_shift(weekday: int, category: ShiftCategory) -> bool:

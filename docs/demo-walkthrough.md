@@ -63,6 +63,8 @@ To change someone's availability, click the number next to their name: their con
 
 Like part of the week but not all of it? Click the lock next to a shift or a day, or hover a name in the team list and click its lock (הקפאה, freeze). To keep just one assignment, hover the name on the board and click its lock. The next auto-assign keeps the frozen parts exactly as they are, empty slots included, and schedules only the rest. **ביטול הקפאה** (Unfreeze) at the top releases everything.
 
+Not enough people for a day? Tick **השלמה במשמרות ארוכות** (Fill in with long shifts) next to auto-assign and run it again. Where a slot would stay empty, two employees who agreed to a long shift cover it: one works 07:00-19:00 and the other 19:00-07:00, and the evening between them turns violet and says **מכוסה** (Covered). It is off until you tick it, and it changes nothing when every slot can be filled without it.
+
 Now click **בדיקת סידור** (Check schedule). It checks the board against the same rules the engine never breaks. Try dragging someone into a shift they marked as unavailable: the check lists the problem and marks the card in red.
 
 ## 4. Publish it
@@ -76,7 +78,7 @@ Click **צפה כעובד** (View as an employee) in the yellow bar. You're now 
 - The schedule shows the week you just published. Before publishing, an employee sees only "not published yet".
 - The menu (AutoShift, top right) has fewer pages: employees can't manage the team or the settings.
 - Open **אילוצים** (Constraints). This is where employees submit their availability. Click a cell to cycle it: פנוי (available), then לא יכול (can't), then מעדיף (prefer). Add a note under הערות לשבוע זה (notes for this week), and click **שמור אילוצים** (Save constraints).
-- Can you stretch a shift to 12 hours? Click **משמרת ארוכה** (Long shift) above the board, then click the shifts you could do long. The mark is separate from your other marks, so a cell can be both preferred and long; it then splits into two colors. It only tells the manager you agree: auto-assign doesn't use it, and the manager sets a longer shift by hand. Click **אילוצים** to go back to the regular marks.
+- Can you stretch a shift to 12 hours? Click **משמרת ארוכה** (Long shift) above the board, then click the shifts you could do long. The mark is separate from your other marks, so a cell can be both preferred and long; it then splits into two colors. It only tells the manager you agree. Auto-assign uses it only when the manager turns that on, and only to cover a slot that would stay empty. Click **אילוצים** to go back to the regular marks.
 - Switch to **אילוצים קבועים** (Fixed constraints) at the top of the board. This is your default week: יוסי can't work Sunday mornings prefers Tuesday evenings, and can do a long Wednesday morning. Every week you haven't saved starts from it, and auto-assign respects it even if you never open the app. Click **שמור אילוצים קבועים** (Save fixed constraints) to change it. The two seeded weeks already have saved constraints, so set **תאריך תחילת שבוע** (week start date) two weeks later to see a week filled from the defaults. A week you saved or the manager published keeps what it had.
 
 Click **צפה כמנהל** (View as the manager) to switch back. Run auto-assign again and the engine works from the availability you just changed.

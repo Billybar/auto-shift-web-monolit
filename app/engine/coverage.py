@@ -5,7 +5,9 @@ from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 from ortools.sat.python import cp_model
 
 from app.core.constants import POSITION_FAIRNESS_SCALE
+from app.core.shift_timing import ShiftTiming
 from app.engine.inputs import EngineAssignment, FreezeInput
+from app.engine.long_shifts import EngineLongCover, LongShiftModel, frozen_covers
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,11 @@ class CoverageModel:
     Frozen parts (FreezeInput): a frozen card's x always exists and is 1, even when the employee
     doesn't hold the role or the shift doesn't need it, and the other closed cells get no x.
     Frozen cards above the demand stay; nobody is added to them, except for must_work marks.
+
+    Long shifts (app/engine/long_shifts.py): two long cards of the day cover a slot between them, so
+    it isn't short: Σ_e x + covered + short == demand. Pairs of frozen cards that are long already
+    lower what the slot needs; new pairs are made only with long_cells. The demand itself stays, so
+    a must_work mark on a covered shift still counts.
     """
 
     def __init__(
@@ -86,10 +93,14 @@ class CoverageModel:
         num_days: int,
         freeze: FreezeInput = FreezeInput(),
         mark_cells: Iterable[Tuple[int, int, int]] = (),
+        timings: Optional[Dict[int, ShiftTiming]] = None,
+        long_cells: Iterable[Tuple[int, int, int]] = (),
     ):
         """
         :param mark_cells: (employee_id, day_idx, shift_id) of the must_work marks, which win over the
             demand (constraints_manager.mark_cells)
+        :param timings: shift_id -> its hours; without them no slot is covered by long shifts
+        :param long_cells: (employee_id, day_idx, shift_id) the run may make long; none by default
         """
         self.model = model
         self.role_vars: Dict[Tuple[int, int, int, int], cp_model.IntVar] = {}
@@ -106,11 +117,9 @@ class CoverageModel:
                 positions_needed.setdefault((s, d), []).append(p)
 
         employee_ids = set(employee_ids)
+        self.freeze = freeze
         # Frozen cards of people outside the model (they left, or hold no active role)
-        self.outside_cards = [
-            EngineAssignment(employee_id=e, shift_id=s, position_id=p, day_idx=d)
-            for (e, d, s), p in freeze.cards.items() if e not in employee_ids
-        ]
+        self.outside_cards = [card for (e, _, _), card in freeze.frozen_board.items() if e not in employee_ids]
         frozen_count = Counter((s, d, p) for (_, d, s), p in freeze.cards.items())
         outside_count = Counter((a.shift_id, a.day_idx, a.position_id) for a in self.outside_cards)
 
@@ -140,20 +149,37 @@ class CoverageModel:
                         xs.append(x)
                     model.Add(sum(xs) == y)
 
+        already_covered = frozen_covers(freeze, timings or {}, demand)
+        frozen_covered = Counter((c.shift_id, c.day_idx, c.position_id) for c in already_covered)
+        self.long_shifts = LongShiftModel(
+            model, self.role_vars, timings or {}, demand, long_cells, freeze,
+            already_covering=[key for c in already_covered for key in (c.first, c.last)],
+        )
+        newly_covered = self.long_shifts.covered()
+
         filled: Dict[Tuple[int, int, int], List[cp_model.IntVar]] = {}
         # Employees with a must_work mark on the shift who could fill the role
-        marked = Counter()
+        marked: Dict[Tuple[int, int, int], List[cp_model.IntVar]] = {}
         for (e, d, s, p), x in self.role_vars.items():
             filled.setdefault((s, d, p), []).append(x)
             if (e, d, s) in mark_cells and (e, d, s) not in freeze.cards:
-                marked[(s, d, p)] += 1
+                marked.setdefault((s, d, p), []).append(x)
 
         for (s, d), positions in positions_needed.items():
             for p in positions:
-                required = max(demand[(s, d, p)], frozen_count[(s, d, p)])
+                on_marks = marked.get((s, d, p), [])
+                covered = frozen_covered[(s, d, p)]
+                required = max(demand[(s, d, p)] - covered, frozen_count[(s, d, p)])
                 short = model.NewIntVar(0, required, f'short_s{s}_d{d}_p{p}')
-                staffed = sum(filled.get((s, d, p), [])) + short
-                extra = marked[(s, d, p)] - (required - frozen_count[(s, d, p)])
+                staffed = sum(filled.get((s, d, p), [])) + newly_covered.get((s, d, p), 0) + short
+                extra = len(on_marks) - (required - frozen_count[(s, d, p)])
+                if extra > 0 and covered:
+                    # A marked shift is worked even where a frozen pair covers it. That stays within
+                    # the demand, so it breaks nothing
+                    spare = model.NewIntVar(0, min(extra, covered), f'spare_s{s}_d{d}_p{p}')
+                    model.Add(spare <= sum(on_marks))
+                    staffed -= spare
+                    extra -= covered
                 if extra > 0:
                     over = model.NewIntVar(0, extra, f'over_s{s}_d{d}_p{p}')
                     self.overstaff[(s, d, p)] = (over, extra)
@@ -231,18 +257,32 @@ class CoverageModel:
         return terms
 
     def extract(self, solver: cp_model.CpSolver) -> Tuple[List[EngineAssignment], List[EngineShortage]]:
-        """Reads the solution: who fills which role where (every frozen card included), and which slots stayed empty."""
-        assignments = [
-            EngineAssignment(employee_id=e, shift_id=s, position_id=p, day_idx=d)
-            for (e, d, s, p), x in self.role_vars.items()
-            if solver.Value(x)
-        ] + self.outside_cards
+        """
+        Reads the solution: who fills which role where (every frozen card included, as it was, and the
+        cards made long with their hours), and which slots stayed empty.
+        """
+        long_hours = self.long_shifts.extract_hours(solver)
+
+        def card(e: int, d: int, s: int, p: int) -> EngineAssignment:
+            frozen = self.freeze.frozen_board.get((e, d, s))
+            if frozen is not None:
+                return frozen
+            start_time, end_time = long_hours.get((e, d, s), (None, None))
+            return EngineAssignment(
+                employee_id=e, shift_id=s, position_id=p, day_idx=d, start_time=start_time, end_time=end_time,
+            )
+
+        assignments = [card(*key) for key, x in self.role_vars.items() if solver.Value(x)] + self.outside_cards
         shortages = []
         for (s, d, p), short in self.shortages.items():
             missing = solver.Value(short)
             if missing > 0:
                 shortages.append(EngineShortage(shift_id=s, position_id=p, day_idx=d, missing=missing))
         return assignments, shortages
+
+    def extract_long_covers(self, solver: cp_model.CpSolver) -> List[EngineLongCover]:
+        """The slots this solution covers with long cards (those two frozen cards covered before are left out)."""
+        return self.long_shifts.extract_covers(solver)
 
     def extract_overstaff(self, solver: cp_model.CpSolver) -> List[EngineOverstaff]:
         """The slots the solution staffs above their demand, for must_work marks."""

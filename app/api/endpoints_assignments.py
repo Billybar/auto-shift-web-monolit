@@ -186,6 +186,7 @@ def run_auto_shift(
         location_id: int,
         start_date: date,
         freeze: Optional[schemas.AutoScheduleFreeze] = None,
+        use_long_shifts: bool = False,
         db: Session = Depends(get_db),
         # Guard: Admins, Managers, and Schedulers can run optimization
         current_user: models.User = Depends(get_current_scheduler_user)
@@ -197,11 +198,14 @@ def run_auto_shift(
     in warnings.
     With a body, the frozen parts of the board it carries (rows, dates, employees, single cards)
     come back in the draft as sent, and only the rest is scheduled. Returns 422 for a board Smart Sync would reject.
+    With use_long_shifts (off by default), a slot that would stay empty may be covered by two employees
+    who marked that they can work a long shift: their cards come back with 12-hour times, and the slot
+    in long_covers instead of unfilled_slots.
     """
     ensure_location_access(db, current_user, location_id)
 
     try:
-        return generate_weekly_schedule(db, location_id, start_date, freeze)
+        return generate_weekly_schedule(db, location_id, start_date, freeze, use_long_shifts)
     except assignment_sync_service.SyncValidationError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
 

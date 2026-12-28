@@ -22,16 +22,18 @@ export const toAssignmentPayload = (assignments: Assignment[]) =>
     }));
 
 // Trigger the OR-Tools engine to generate a new schedule. With a freeze it schedules only the rest of the week.
+// With useLongShifts it may cover a slot that would stay empty with two employees who agreed to a long shift.
 export const generateAutoSchedule = async (
     locationId: number,
     startDate: string,
-    freeze?: AutoScheduleFreeze
+    freeze?: AutoScheduleFreeze,
+    useLongShifts = false
 ): Promise<AutoScheduleResult> => {
     const payload = freeze ? { ...freeze, assignments: toAssignmentPayload(freeze.assignments) } : null;
 
     // Note: start_date is passed as a query parameter as expected by the backend
     const response = await apiClient.post<AutoScheduleResult>(`/api/assignments/auto-generate/${locationId}`, payload, {
-        params: { start_date: startDate },
+        params: { start_date: startDate, ...(useLongShifts && { use_long_shifts: true }) },
         // The solver stops at SOLVER_MAX_SECONDS (60 s by default); allow well over that
         timeout: 300_000
     });

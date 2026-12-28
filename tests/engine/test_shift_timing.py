@@ -163,3 +163,51 @@ def test_display_key_follows_the_work_day():
     ]
 
     assert [s.id for s in sorted(shifts, key=shift_timing.display_key)] == [2, 4, 1, 3]
+
+
+# --- Long shifts that cover the shift between them ---
+
+def _covers(*shifts):
+    """The covers of these shifts, with the long hours as clock times."""
+    clock = shift_timing.format_clock
+    return {
+        (c.first_id, c.covered_id, c.last_id): tuple(map(clock, (*c.first_span, *c.last_span)))
+        for c in shift_timing.long_covers(shift_timing.build_timings(shifts).values())
+    }
+
+
+@pytest.mark.parametrize("hours", [
+    (("07:00", "15:00"), ("15:00", "23:00"), ("23:00", "07:00")),
+    # Shifts that overlap by a handover: the previous night stays until 07:00
+    (("06:45", "15:00"), ("14:45", "23:00"), ("22:45", "07:00")),
+])
+def test_a_long_morning_and_a_long_night_cover_the_evening(hours):
+    morning, evening, night = (shift(i, *h) for i, h in enumerate(hours, start=1))
+
+    assert _covers(night, evening, morning) == {(1, 2, 3): ("07:00", "19:00", "19:00", "07:00")}
+
+
+def test_long_covers_pair_every_shift_with_the_same_hours():
+    """A guard and a supervisor shift per time of day: each evening can be covered by any pair around it."""
+    shifts = [shift(1, "07:00", "15:00"), shift(2, "07:00", "15:00"), shift(3, "15:00", "23:00"), shift(4, "23:00", "07:00")]
+
+    assert set(_covers(*shifts)) == {(1, 3, 4), (2, 3, 4)}
+
+
+@pytest.mark.parametrize("hours", [
+    # The middle shift starts well before the first one ends
+    (("07:00", "15:00"), ("10:00", "18:00"), ("23:00", "07:00")),
+    # 12-hour shifts already
+    (("07:00", "19:00"), ("19:00", "07:00")),
+    # No shift after the evening
+    (("07:00", "15:00"), ("15:00", "23:00")),
+    # The night ends at 10:00, so a long morning would start 3 hours after its shift
+    (("07:00", "15:00"), ("15:00", "23:00"), ("23:00", "10:00")),
+])
+def test_no_cover(hours):
+    assert _covers(*(shift(i, *h) for i, h in enumerate(hours, start=1))) == {}
+
+
+@pytest.mark.parametrize("minutes, clock", [(0, "00:00"), (425, "07:05"), (19 * 60, "19:00"), (31 * 60, "07:00")])
+def test_format_clock(minutes, clock):
+    assert shift_timing.format_clock(minutes) == clock

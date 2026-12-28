@@ -7,6 +7,7 @@ import type { Assignment, Employee, Position, ShiftDefinition } from '@/types';
 import { toCssColor } from '@/lib/color';
 import type { DragPayload, Placement, SlotTarget } from '@/features/schedule/hooks/scheduleEdits';
 import { formatDayLabel } from '@/features/schedule/hooks/scheduleLabels';
+import type { LongShiftPair } from '@/features/schedule/hooks/longShiftCover';
 import { placementKey } from '@/features/schedule/hooks/useScheduleCheck';
 import FreezeToggle from './FreezeToggle';
 import HoursBox from './HoursBox';
@@ -23,6 +24,8 @@ export interface BoardCellProps {
     // Everyone in this shift, date and role, in row order
     cellAssignments: Assignment[];
     required: number;
+    // The two long cards that cover this row's empty slot
+    cover?: LongShiftPair;
     employeesMap: Record<number, Employee>;
     employeeLabels?: Map<number, string>;
     issuesByPlacement?: Map<string, string[]>;
@@ -52,6 +55,7 @@ export default function BoardCell({
     background,
     cellAssignments,
     required,
+    cover,
     employeesMap,
     employeeLabels,
     issuesByPlacement,
@@ -66,9 +70,11 @@ export default function BoardCell({
     const slotAssignment = cellAssignments[slotIndex];
     const assignedEmp = slotAssignment ? employeesMap[slotAssignment.employee_id] : undefined;
 
-    const fullName = assignedEmp?.user
-        ? `${assignedEmp.user.first_name} ${assignedEmp.user.last_name}`.trim()
-        : `Emp #${slotAssignment?.employee_id}`;
+    const fullNameOf = (employeeId: number | undefined) => {
+        const user = employeeId === undefined ? undefined : employeesMap[employeeId]?.user;
+        return user ? `${user.first_name} ${user.last_name}`.trim() : `Emp #${employeeId}`;
+    };
+    const fullName = fullNameOf(slotAssignment?.employee_id);
     const placement: Placement | undefined = slotAssignment
         && { employeeId: slotAssignment.employee_id, shiftId: shift.id, date: dateStr };
     // Compact label on the chip; the full name goes in the tooltip
@@ -188,8 +194,27 @@ export default function BoardCell({
                 </div>
             )}
 
-            {/* State 2: Empty Slot (Drop Zone) with always-visible gray Minus Button */}
-            {isEmptySlot && (
+            {/* State 2a: an empty slot two long shifts cover. Someone can still be dropped on it; there is no
+                minus button, so it doesn't look like a slot to fill or remove */}
+            {isEmptySlot && cover && (
+                <div
+                    className="w-[90%] max-w-[5.5rem] xl:max-w-[7.5rem] 2xl:max-w-[11rem] h-[3.5rem] mx-auto rounded border border-dashed border-violet-400 bg-violet-100 text-violet-900 flex flex-col items-center justify-center overflow-hidden px-1 text-center"
+                    title={[
+                        'אין צורך בעובד: העמדה מכוסה בשתי משמרות ארוכות',
+                        ...cover.map(card => `${fullNameOf(card.employeeId)}: ${card.startTime} - ${card.endTime}`),
+                    ].join('\n')}
+                >
+                    <span className="text-xs font-semibold leading-tight">מכוסה</span>
+                    {cover.map(card => (
+                        <span key={card.employeeId} className="w-full truncate text-[10px] leading-tight">
+                            {employeeLabels?.get(card.employeeId) || fullNameOf(card.employeeId)}
+                        </span>
+                    ))}
+                </div>
+            )}
+
+            {/* State 2b: Empty Slot (Drop Zone) with always-visible gray Minus Button */}
+            {isEmptySlot && !cover && (
                 <div className="group relative w-[90%] h-[3.5rem] mx-auto flex items-center justify-center">
                     {onChangeSlots && (
                         <IconButton

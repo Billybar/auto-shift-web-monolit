@@ -1,14 +1,16 @@
 import logging
 import time
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ortools.sat.python import cp_model
 
+from app.core import shift_timing
 from app.core.enums import ConstraintType
 from app.engine.constraints_manager import ConstraintManager, mark_cells, weekly_target
 from app.engine.coverage import CoverageModel, EngineOverstaff, EngineShortage
 from app.engine.inputs import EngineAssignment, FreezeInput, LocationRulesInput, WeeklyConstraintInput
+from app.engine.long_shifts import EngineLongCover
 from app.engine.weights import resolve_weights
 
 logger = logging.getLogger(__name__)
@@ -66,6 +68,9 @@ class SolveResult:
     min_shifts_cut_proven: bool = True
     # Role slots staffed above their demand, for must_work marks
     overstaffed: List[EngineOverstaff] = field(default_factory=list)
+    # The slots covered by cards this run made long (in `assignments`, with their hours); they aren't
+    # in `unfilled`. Always empty without long_cells
+    long_covers: List[EngineLongCover] = field(default_factory=list)
 
 
 class ShiftOptimizer:
@@ -87,6 +92,10 @@ class ShiftOptimizer:
     week can't meet it, by the smallest total, spread evenly. With a freeze, the frozen parts are
     fixed and the rest is solved around them; must_work marks may then be missed, above everything
     else in the cost. So no run is infeasible: only the time limit can fail one.
+
+    Long shifts (long_cells, none by default): where a slot would stay empty, two employees who agreed
+    to a long shift can cover it from the shifts around it (app/engine/long_shifts.py). Phase 1 minimizes
+    the new long cards last, after the unfilled slots, and phase 2 keeps their number.
     """
 
     def __init__(
@@ -104,6 +113,7 @@ class ShiftOptimizer:
         freeze: Optional[FreezeInput] = None,
         rules: Optional[LocationRulesInput] = None,
         other_positions: Optional[Dict[int, Set[int]]] = None,
+        long_cells: Iterable[Tuple[int, int, int]] = (),
     ):
         """
         :param shifts: ShiftDefinitions with valid hours, in any order (the rules read each shift's hours)
@@ -117,6 +127,8 @@ class ShiftOptimizer:
         :param other_positions: employee_id -> their active roles ranked other (PositionRank.OTHER),
             which cost the other_position weight; every role that is neither primary nor other is
             secondary. None means none ranked other
+        :param long_cells: (employee_id, day_idx, shift_id) the employee agreed to work long, for a run
+            that may use long shifts; empty for one that may not
         """
         self.employees = [e for e in employees if getattr(e, 'is_active', True)]
         self.shifts = shifts
@@ -131,6 +143,7 @@ class ShiftOptimizer:
         self.num_workers = num_workers
         self.freeze = freeze
         self.rules = rules
+        self.long_cells = frozenset(long_cells)
 
     def _eligible(self, employee_id: int, day_idx: int, shift_id: int) -> bool:
         """True when the employee holds a role this shift needs on this day."""
@@ -201,8 +214,10 @@ class ShiftOptimizer:
         coverage = CoverageModel(
             model, shift_vars, staffable_ids, [s.id for s in self.shifts],
             self.demand, self.employee_positions, self.num_days, freeze=freeze,
-            mark_cells=mark_cells(marks),
+            mark_cells=mark_cells(marks), timings=shift_timing.build_timings(self.shifts),
+            long_cells=self.long_cells,
         )
+        coverage.long_shifts.add_rest_rules(shift_vars, employee_states)
         manager = ConstraintManager(
             model, shift_vars, staffable, self.shifts, self.weights,
             num_days=self.num_days, freeze=self.freeze, rules=self.rules, must_work_marks=marks,
@@ -222,8 +237,11 @@ class ShiftOptimizer:
         penalty = sum(penalty_terms)
         total_short = coverage.total_shortage()
         relaxation = manager.relaxation_cost(extra_breaks=list(coverage.overstaff.values()))
-        # One unit of relaxation weighs more than every slot together
-        relaxation_weight = sum(self.demand.values()) + 1
+        # One empty slot weighs more than every card made long together, and one unit of relaxation
+        # more than both
+        long_cards, most_long = coverage.long_shifts.total_cards(), coverage.long_shifts.most_cards
+        slot_weight = most_long + 1
+        relaxation_weight = sum(self.demand.values()) * slot_weight + most_long + 1
 
         result = SolveResult(status='FAILED', skipped_employee_ids=skipped, ignored_must_work=ignored)
 
@@ -231,6 +249,7 @@ class ShiftOptimizer:
             """Puts the schedule, the lowered minimums and the missed must_work marks in the result."""
             result.assignments, result.unfilled = coverage.extract(solver)
             result.overstaffed = coverage.extract_overstaff(solver)
+            result.long_covers = coverage.extract_long_covers(solver)
             result.lowered_min_shifts = [
                 LoweredMinShifts(emp_id, requested, requested - solver.value(slack))
                 for emp_id, slack in manager.min_shifts_slack.items() if solver.value(slack)
@@ -244,8 +263,8 @@ class ShiftOptimizer:
         started = time.monotonic()
 
         # --- Phase 1: give up as little as possible (marks, rule breaks, minimums), then fill as many
-        # role slots as possible ---
-        model.minimize(relaxation * relaxation_weight + total_short)
+        # role slots as possible, then with as few long cards as possible ---
+        model.minimize(relaxation * relaxation_weight + total_short * slot_weight + long_cards)
         phase1 = self._new_solver(self.max_time_seconds / 2)
         status1 = phase1.solve(model)
         if status1 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -254,6 +273,7 @@ class ShiftOptimizer:
             return result
         min_short = int(round(phase1.value(total_short)))
         min_relaxation = int(round(phase1.value(relaxation)))
+        min_long = int(round(phase1.value(long_cards)))
         read_solution(phase1)
         # Any solution with less relaxation scores at most min_relaxation * weight - 1, so a bound
         # above that proves the cut can't be smaller, even when phase 1 stopped on the time limit
@@ -265,9 +285,11 @@ class ShiftOptimizer:
         result.penalty = int(round(phase1.value(penalty)))
         result.status = 'FEASIBLE'
 
-        # --- Phase 2: best quality without missing more or leaving more slots empty ---
+        # --- Phase 2: best quality without missing more, leaving more slots empty or adding long cards ---
         model.add(total_short <= min_short)
         model.add(relaxation <= min_relaxation)
+        if most_long:
+            model.add(long_cards <= min_long)
         model.clear_hints()
         for index in range(len(model.proto.variables)):
             var = model.get_int_var_from_proto_index(index)

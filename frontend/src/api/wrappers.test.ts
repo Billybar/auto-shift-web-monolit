@@ -240,6 +240,13 @@ describe('api wrappers', () => {
             });
         });
 
+        it('generateAutoSchedule asks for long shifts only when told to', async () => {
+            await assignments.generateAutoSchedule(5, WEEK, undefined, true);
+            expect(apiClient.post).toHaveBeenCalledWith('/api/assignments/auto-generate/5', null, {
+                params: { start_date: WEEK, use_long_shifts: true }, timeout: 300_000,
+            });
+        });
+
         it('createScheduleCopy stores the board under a name', async () => {
             const copy = { name: 'לפני', assignments: [ASSIGNMENT], replaceId: 4 };
 

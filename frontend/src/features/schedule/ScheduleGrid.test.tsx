@@ -233,3 +233,33 @@ describe('ScheduleGrid freeze', () => {
         expect(screen.queryByRole('button', { name: /Emp #9/ })).not.toBeInTheDocument();
     });
 });
+
+describe('ScheduleGrid long shifts', () => {
+    const DATE = '2026-11-29';
+    const demandMap = Object.fromEntries([MORNING, EVENING, NIGHT].map(({ id }) => [
+        `${id}|${DATE}|${GUARD.id}`,
+        { shift_id: id, position_id: GUARD.id, date: DATE, required_employees: id === EVENING.id ? 2 : 1, is_override: false },
+    ]));
+    const card = (employee_id: number, shift_id: number, start_time?: string, end_time?: string) =>
+        ({ employee_id, shift_id, position_id: GUARD.id, date: DATE, start_time, end_time });
+
+    it('marks only the slot the pair covers', () => {
+        renderGrid({
+            demandMap, onChangeSlots: vi.fn(),
+            assignments: [card(1, MORNING.id, '07:00', '19:00'), card(2, NIGHT.id, '19:00', '07:00')],
+        });
+
+        expect(screen.getAllByText('מכוסה')).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: 'הסר עמדה' })).toHaveLength(1);
+    });
+
+    it('leaves the slots empty when one of the two is back to its regular hours', () => {
+        renderGrid({
+            demandMap, onChangeSlots: vi.fn(),
+            assignments: [card(1, MORNING.id, '07:00', '15:00'), card(2, NIGHT.id, '19:00', '07:00')],
+        });
+
+        expect(screen.queryByText('מכוסה')).not.toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: 'הסר עמדה' })).toHaveLength(2);
+    });
+});
