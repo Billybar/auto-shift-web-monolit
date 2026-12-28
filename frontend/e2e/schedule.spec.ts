@@ -62,7 +62,7 @@ test.describe('the schedule (manager)', () => {
 
         const rowBefore = await frozenRow.locator('td').allInnerTexts();
         const response = await autoAssign(page);
-        await expect(page.getByText('השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות')).toBeVisible();
+        await expect(page.getByText('השיבוץ הושלם, אבל נשארה עמדה אחת ריקה')).toBeVisible();
 
         expect(await frozenRow.locator('td').allInnerTexts()).toEqual(rowBefore);
         await expect(emptySlotButtons(page)).toHaveCount(1);
@@ -221,7 +221,10 @@ test.describe('the schedule (manager)', () => {
         await navigateTo(page, 'סידור שבועי');
         await autoAssign(page);
 
-        await expect(page.getByText('השיבוץ הושלם, אבל חלק מהעמדות נשארו ריקות')).toBeVisible();
-        await expect(emptySlotButtons(page).first()).toBeVisible();
+        const title = page.getByText(/^השיבוץ הושלם, אבל נשארו \d+ עמדות ריקות$/);
+        await expect(title).toBeVisible();
+        // The number in the message is the number of empty slots on the board
+        const missing = Number((await title.textContent())!.match(/\d+/)![0]);
+        await expect(emptySlotButtons(page)).toHaveCount(missing);
     });
 });
