@@ -115,6 +115,12 @@ const openConfirm = async (user: ReturnType<typeof renderPage>['user'], action: 
     return screen.findByRole('alertdialog');
 };
 
+/** Opens the export menu and picks the system. */
+const chooseExport = async (user: ReturnType<typeof renderPage>['user'], system: string) => {
+    await user.click(await screen.findByRole('button', { name: 'ייצוא' }));
+    await user.click(await screen.findByRole('menuitem', { name: system }));
+};
+
 describe('SchedulePage', () => {
     beforeEach(() => {
         vi.mocked(getShiftDefinitions).mockResolvedValue([MORNING]);
@@ -817,7 +823,7 @@ describe('SchedulePage', () => {
     });
 
     describe('export to Yalam', () => {
-        const EXPORT = 'ייצוא ל-Yalam';
+        const EXPORT = 'ל-Yalam';
 
         it('opens the export dialog for the week on screen', async () => {
             vi.mocked(getYalamPostLinks).mockResolvedValue([
@@ -825,7 +831,7 @@ describe('SchedulePage', () => {
             ]);
             const { user } = renderPage();
 
-            await user.click(await screen.findByRole('button', { name: EXPORT }));
+            await chooseExport(user, EXPORT);
 
             expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Yalam/ })).toBeInTheDocument();
             const { startDate } = loadedWeek();
@@ -837,7 +843,8 @@ describe('SchedulePage', () => {
             const { user } = renderPage();
             await user.click(await screen.findByRole('button', { name: 'הסר עובד' }));
 
-            const dialog = await openConfirm(user, EXPORT);
+            await chooseExport(user, EXPORT);
+            const dialog = await screen.findByRole('alertdialog');
             expect(dialog).toHaveAccessibleName('לשמור את השינויים לפני הייצוא?');
             await user.click(within(dialog).getByRole('button', { name: 'שמירה והמשך' }));
 
@@ -853,7 +860,8 @@ describe('SchedulePage', () => {
             const { user } = renderPage();
             await user.click(await screen.findByRole('button', { name: 'הסר עובד' }));
 
-            const dialog = await openConfirm(user, EXPORT);
+            await chooseExport(user, EXPORT);
+            const dialog = await screen.findByRole('alertdialog');
             await user.click(within(dialog).getByRole('button', { name: 'שמירה והמשך' }));
 
             await waitFor(() => expect(notify.error).toHaveBeenCalledWith(expect.anything(), 'שמירת הסידור נכשלה'));
@@ -861,12 +869,13 @@ describe('SchedulePage', () => {
         });
 
         it('needs the Yalam unit of the location', async () => {
-            renderPage(UserRole.SCHEDULER, { locations: [testLocation(LOCATION)] });
+            const { user } = renderPage(UserRole.SCHEDULER, { locations: [testLocation(LOCATION)] });
 
-            const button = await screen.findByRole('button', { name: EXPORT });
+            await user.click(await screen.findByRole('button', { name: 'ייצוא' }));
 
-            expect(button).toBeDisabled();
-            expect(button).toHaveAttribute('title', expect.stringContaining('יש לבחור קודם את היחידה של האתר ב-Yalam'));
+            const item = await screen.findByRole('menuitem', { name: /ל-Yalam/ });
+            expect(item).toHaveAttribute('aria-disabled', 'true');
+            expect(item).toHaveTextContent('יש לבחור קודם את היחידה של האתר ב-Yalam');
         });
 
         it('is not offered in the demo', async () => {
@@ -874,16 +883,16 @@ describe('SchedulePage', () => {
             renderPage();
 
             await screen.findByRole('button', { name: 'שמירה' });
-            await waitFor(() => expect(screen.queryByRole('button', { name: EXPORT })).not.toBeInTheDocument());
+            await waitFor(() => expect(screen.queryByRole('button', { name: 'ייצוא' })).not.toBeInTheDocument());
         });
     });
 
     describe('export to Mishmarot', () => {
-        const EXPORT = 'ייצוא ל-Mishmarot';
+        const EXPORT = 'ל-Mishmarot';
 
         it('opens the export dialog, without a Yalam unit', async () => {
             const { user } = renderPage(UserRole.SCHEDULER, { locations: [testLocation(LOCATION)] });
-            await user.click(await screen.findByRole('button', { name: EXPORT }));
+            await chooseExport(user, EXPORT);
             expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Mishmarot/ })).toBeInTheDocument();
             expect(saveAssignments).not.toHaveBeenCalled();
         });
@@ -891,18 +900,12 @@ describe('SchedulePage', () => {
         it('saves unsaved edits first, once confirmed', async () => {
             const { user } = renderPage();
             await user.click(await screen.findByRole('button', { name: 'הסר עובד' }));
-            const dialog = await openConfirm(user, EXPORT);
+            await chooseExport(user, EXPORT);
+            const dialog = await screen.findByRole('alertdialog');
             expect(dialog).toHaveTextContent('ל-Mishmarot נשלח הסידור השמור');
             await user.click(within(dialog).getByRole('button', { name: 'שמירה והמשך' }));
             expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Mishmarot/ })).toBeInTheDocument();
             expect(saveAssignments).toHaveBeenCalledTimes(1);
-        });
-
-        it('is not offered in the demo', async () => {
-            vi.mocked(getDemoStatus).mockResolvedValue({ enabled: true, sandbox_ttl_hours: 24 });
-            renderPage();
-            await screen.findByRole('button', { name: 'שמירה' });
-            await waitFor(() => expect(screen.queryByRole('button', { name: EXPORT })).not.toBeInTheDocument());
         });
     });
 });

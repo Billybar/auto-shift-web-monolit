@@ -6,7 +6,7 @@ Lets AutoShift import a week of constraints from Mishmarot in one click. When a 
 marks to the AutoShift page. When another department is connected in Mishmarot, it connects to the
 chosen one (by pressing "התחבר" in the departments list) and back afterwards. It does nothing on its own, and never sees a password.
 
-It also exports the week's schedule to Mishmarot's scheduling board ("ייצוא ל-Mishmarot" on the schedule
+It also exports the week's schedule to Mishmarot's scheduling board ("ייצוא" → "ל-Mishmarot" on the schedule
 page). It reads the board first, so AutoShift can show what will be added. Then it opens the board again,
 fills only the free places, and leaves the tab open. **It never saves**: the scheduler checks the board and
 presses save in Mishmarot, or closes the tab to discard everything. It never publishes, removes or replaces

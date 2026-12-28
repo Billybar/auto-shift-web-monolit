@@ -1,8 +1,9 @@
 // src/features/schedule/components/ScheduleToolbar.tsx
-import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Upload, Lock, Copy, ListChecks } from 'lucide-react';
+import { Settings, Play, Save, ChevronLeft, ChevronRight, Send, EyeOff, ShieldCheck, Lock, Copy, ListChecks } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import IconButton from '@/components/ui/IconButton';
+import ExportMenu, { type ExportMenuProps } from './ExportMenu';
 
 interface ScheduleActions {
     isPublished: boolean;
@@ -30,14 +31,8 @@ interface ScheduleActions {
         details: string[];
         onClear: () => void;
     };
-    // The export to Yalam; missing where it isn't offered (the demo)
-    yalamExport?: {
-        onExport: () => void;
-        // Why it can't run now (no Yalam unit), shown as the tooltip
-        disabledReason: string | null;
-    };
-    // The export to Mishmarot; missing where it isn't offered (the demo)
-    onExportToMishmarot?: () => void;
+    // The exports to Yalam and Mishmarot; missing where they aren't offered (the demo)
+    exports?: Omit<ExportMenuProps, 'disabled'>;
 }
 
 interface ScheduleToolbarProps {
@@ -118,8 +113,7 @@ function ActionButtons({
     onPublish,
     onUnpublish,
     isUpdatingPublication,
-    yalamExport,
-    onExportToMishmarot,
+    exports,
 }: ScheduleActions) {
     return (
         <div className="flex space-x-3 space-x-reverse">
@@ -194,30 +188,8 @@ function ActionButtons({
                 </Button>
             )}
 
-            {/* After the week is final: into Yalam's draft */}
-            {yalamExport && (
-                <Button
-                    onClick={yalamExport.onExport}
-                    disabled={!!yalamExport.disabledReason || isSaving || isGenerating}
-                    title={yalamExport.disabledReason ?? undefined}
-                    className="bg-cyan-600 text-white hover:bg-cyan-700 focus-visible:ring-cyan-500"
-                >
-                    <Upload size={18} />
-                    ייצוא ל-Yalam
-                </Button>
-            )}
-
-            {/* Onto Mishmarot's board, through the browser extension */}
-            {onExportToMishmarot && (
-                <Button
-                    onClick={onExportToMishmarot}
-                    disabled={isSaving || isGenerating}
-                    className="bg-cyan-600 text-white hover:bg-cyan-700 focus-visible:ring-cyan-500"
-                >
-                    <Upload size={18} />
-                    ייצוא ל-Mishmarot
-                </Button>
-            )}
+            {/* After the week is final: into another system */}
+            {exports && <ExportMenu {...exports} disabled={isSaving || isGenerating} />}
         </div>
     );
 }

@@ -292,13 +292,13 @@ export default function SchedulePage() {
                             details: describeFreeze(freeze.selection, names),
                             onClear: freeze.clear,
                         } : undefined,
-                        yalamExport: isDemo ? undefined : {
-                            onExport: () => void handleOpenExport('Yalam'),
-                            disabledReason: hasYalamUnit
+                        exports: isDemo ? undefined : {
+                            onExportToYalam: () => void handleOpenExport('Yalam'),
+                            yalamDisabledReason: hasYalamUnit
                                 ? null
                                 : 'יש לבחור קודם את היחידה של האתר ב-Yalam (בדף האילוצים: ייבוא אילוצים ← סנכרון מ-Yalam)',
+                            onExportToMishmarot: () => void handleOpenExport('Mishmarot'),
                         },
-                        onExportToMishmarot: isDemo ? undefined : () => void handleOpenExport('Mishmarot'),
                     } : undefined}
                 />
 
