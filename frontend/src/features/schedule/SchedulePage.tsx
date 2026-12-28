@@ -29,6 +29,7 @@ import { makeNameLookups, makeShortNames } from './hooks/scheduleLabels';
 import type { DragPayload, SlotTarget } from './hooks/scheduleEdits';
 import ScheduleToolbar from './components/ScheduleToolbar';
 import ScheduleCopiesModal from './components/ScheduleCopiesModal';
+import ExportToMishmarotModal from './components/ExportToMishmarotModal';
 import ExportToYalamModal from './components/ExportToYalamModal';
 import EmployeeSidebar from './EmployeeSidebar';
 import ScheduleGrid from './ScheduleGrid';
@@ -44,7 +45,7 @@ export default function SchedulePage() {
     const { selectedLocationId, availableLocations } = useAppLocation();
     const locationId = selectedLocationId || null;
     const confirm = useConfirm();
-    // The demo has no Yalam connection
+    // The demo has no connection to other systems
     const { isEnabled: isDemo } = useDemo();
     const location = availableLocations.find(loc => loc.id === locationId);
     const hasYalamUnit = !!location?.yalam_comp_id;
@@ -91,7 +92,8 @@ export default function SchedulePage() {
     const [settingsEmployeeId, setSettingsEmployeeId] = useState<number | null>(null);
     // The employee whose constraints popup is open
     const [constraintsEmployeeId, setConstraintsEmployeeId] = useState<number | null>(null);
-    const [isExportOpen, setExportOpen] = useState(false);
+    // The export dialog that is open, by the system it sends to
+    const [openExport, setOpenExport] = useState<'Yalam' | 'Mishmarot' | null>(null);
 
     // Retry for the error state: reload everything the board is built from
     const reloadBoard = () => {
@@ -183,19 +185,19 @@ export default function SchedulePage() {
         await publication.setPublished(false);
     };
 
-    // Yalam gets the saved week, so unsaved edits are saved first
-    const handleOpenYalamExport = async () => {
+    // The other system gets the saved week, so unsaved edits are saved first
+    const handleOpenExport = async (system: 'Yalam' | 'Mishmarot') => {
         if (board.isDirty) {
             const confirmed = await confirm({
                 title: "לשמור את השינויים לפני הייצוא?",
                 description: publication.isPublished
-                    ? "ל-Yalam נשלח הסידור השמור, ולכן השינויים שבלוח יישמרו קודם. השבוע כבר מפורסם, והעובדים יראו אותם באופן מיידי."
-                    : "ל-Yalam נשלח הסידור השמור, ולכן השינויים שבלוח יישמרו קודם כטיוטה.",
+                    ? `ל-${system} נשלח הסידור השמור, ולכן השינויים שבלוח יישמרו קודם. השבוע כבר מפורסם, והעובדים יראו אותם באופן מיידי.`
+                    : `ל-${system} נשלח הסידור השמור, ולכן השינויים שבלוח יישמרו קודם כטיוטה.`,
                 confirmText: "שמירה והמשך",
             });
             if (!confirmed || !(await handleSaveSchedule(true))) return;
         }
-        setExportOpen(true);
+        setOpenExport(system);
     };
 
     // A loaded copy is an unsaved draft: only a save makes it the week's schedule
@@ -291,11 +293,12 @@ export default function SchedulePage() {
                             onClear: freeze.clear,
                         } : undefined,
                         yalamExport: isDemo ? undefined : {
-                            onExport: () => void handleOpenYalamExport(),
+                            onExport: () => void handleOpenExport('Yalam'),
                             disabledReason: hasYalamUnit
                                 ? null
                                 : 'יש לבחור קודם את היחידה של האתר ב-Yalam (בדף האילוצים: ייבוא אילוצים ← סנכרון מ-Yalam)',
                         },
+                        onExportToMishmarot: isDemo ? undefined : () => void handleOpenExport('Mishmarot'),
                     } : undefined}
                 />
 
@@ -425,13 +428,25 @@ export default function SchedulePage() {
                 />
             )}
 
-            {canEdit && isExportOpen && (
+            {canEdit && openExport === 'Yalam' && (
                 <ExportToYalamModal
                     locationId={locationId}
                     weekStart={week.startDate}
                     shifts={board.shifts}
                     positions={board.positions}
-                    onClose={() => setExportOpen(false)}
+                    onClose={() => setOpenExport(null)}
+                />
+            )}
+
+            {canEdit && openExport === 'Mishmarot' && (
+                <ExportToMishmarotModal
+                    locationId={locationId}
+                    weekStart={week.startDate}
+                    shifts={board.shifts}
+                    positions={board.positions}
+                    employees={board.employees}
+                    assignments={board.assignments}
+                    onClose={() => setOpenExport(null)}
                 />
             )}
 

@@ -36,6 +36,8 @@ interface ScheduleActions {
         // Why it can't run now (no Yalam unit), shown as the tooltip
         disabledReason: string | null;
     };
+    // The export to Mishmarot; missing where it isn't offered (the demo)
+    onExportToMishmarot?: () => void;
 }
 
 interface ScheduleToolbarProps {
@@ -117,6 +119,7 @@ function ActionButtons({
     onUnpublish,
     isUpdatingPublication,
     yalamExport,
+    onExportToMishmarot,
 }: ScheduleActions) {
     return (
         <div className="flex space-x-3 space-x-reverse">
@@ -201,6 +204,18 @@ function ActionButtons({
                 >
                     <Upload size={18} />
                     ייצוא ל-Yalam
+                </Button>
+            )}
+
+            {/* Onto Mishmarot's board, through the browser extension */}
+            {onExportToMishmarot && (
+                <Button
+                    onClick={onExportToMishmarot}
+                    disabled={isSaving || isGenerating}
+                    className="bg-cyan-600 text-white hover:bg-cyan-700 focus-visible:ring-cyan-500"
+                >
+                    <Upload size={18} />
+                    ייצוא ל-Mishmarot
                 </Button>
             )}
         </div>

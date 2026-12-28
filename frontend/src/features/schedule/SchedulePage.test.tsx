@@ -877,4 +877,32 @@ describe('SchedulePage', () => {
             await waitFor(() => expect(screen.queryByRole('button', { name: EXPORT })).not.toBeInTheDocument());
         });
     });
+
+    describe('export to Mishmarot', () => {
+        const EXPORT = 'ייצוא ל-Mishmarot';
+
+        it('opens the export dialog, without a Yalam unit', async () => {
+            const { user } = renderPage(UserRole.SCHEDULER, { locations: [testLocation(LOCATION)] });
+            await user.click(await screen.findByRole('button', { name: EXPORT }));
+            expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Mishmarot/ })).toBeInTheDocument();
+            expect(saveAssignments).not.toHaveBeenCalled();
+        });
+
+        it('saves unsaved edits first, once confirmed', async () => {
+            const { user } = renderPage();
+            await user.click(await screen.findByRole('button', { name: 'הסר עובד' }));
+            const dialog = await openConfirm(user, EXPORT);
+            expect(dialog).toHaveTextContent('ל-Mishmarot נשלח הסידור השמור');
+            await user.click(within(dialog).getByRole('button', { name: 'שמירה והמשך' }));
+            expect(await screen.findByRole('dialog', { name: /ייצוא הסידור ל-Mishmarot/ })).toBeInTheDocument();
+            expect(saveAssignments).toHaveBeenCalledTimes(1);
+        });
+
+        it('is not offered in the demo', async () => {
+            vi.mocked(getDemoStatus).mockResolvedValue({ enabled: true, sandbox_ttl_hours: 24 });
+            renderPage();
+            await screen.findByRole('button', { name: 'שמירה' });
+            await waitFor(() => expect(screen.queryByRole('button', { name: EXPORT })).not.toBeInTheDocument());
+        });
+    });
 });

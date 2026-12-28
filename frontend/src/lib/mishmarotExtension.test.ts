@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-    MISHMAROT_EXTENSION_ID, isExtensionInstalled, listMishmarotDepartments, readMishmarotWeek, supportsExtension,
+    MISHMAROT_EXTENSION_ID, fillMishmarotBoard, isExtensionInstalled, listMishmarotDepartments, readMishmarotBoard,
+    readMishmarotWeek, supportsExtension,
 } from './mishmarotExtension';
 
 const WEEK = '2026-11-01';
@@ -57,6 +58,36 @@ describe('mishmarotExtension', () => {
         expect(await listMishmarotDepartments()).toEqual(departments);
         stubExtension({ ok: false, code: 'bad_request' });
         await expect(listMishmarotDepartments()).rejects.toMatchObject({ reason: 'outdated' });
+    });
+
+    it('reads the board, or the groups to choose from', async () => {
+        const board = { groupId: '1', savesByItself: false, rows: [], employees: [] };
+        const sendMessage = stubExtension({ ok: true, board, switchedBack: true });
+        expect(await readMishmarotBoard(WEEK, '37', '1')).toEqual({ board, switchedBack: true });
+        expect(sendMessage.mock.calls[0][1]).toEqual({ type: 'read_board', weekStart: WEEK, departmentId: '37', groupId: '1' });
+
+        const groups = [{ id: '1', name: 'א' }, { id: '2', name: 'ב' }];
+        const next = stubExtension({ ok: true, groups, switchedBack: false });
+        expect(await readMishmarotBoard(WEEK, null, null)).toEqual({ groups, switchedBack: false });
+        expect(next.mock.calls[0][1]).toEqual({ type: 'read_board', weekStart: WEEK });
+    });
+
+    it('fills the board, with a result per placement', async () => {
+        const placements = [{ shiftId: '877', date: WEEK, employeeId: '0101', knownShiftIds: ['877'] }];
+        const sendMessage = stubExtension({ ok: true, results: [{ status: 'added' }] });
+        expect(await fillMishmarotBoard(WEEK, '37', '1', placements)).toEqual([{ status: 'added' }]);
+        expect(sendMessage.mock.calls[0][1])
+            .toEqual({ type: 'fill_board', weekStart: WEEK, departmentId: '37', groupId: '1', placements });
+
+        stubExtension({ ok: true, results: [] });
+        await expect(fillMishmarotBoard(WEEK, '37', '1', placements)).rejects.toMatchObject({ reason: 'failed' });
+        stubExtension({ ok: false, code: 'autosave_on' });
+        await expect(fillMishmarotBoard(WEEK, '37', '1', placements)).rejects.toMatchObject({ reason: 'autosave_on' });
+    });
+
+    it('takes a version that does not know the board for an old one', async () => {
+        stubExtension({ ok: false, code: 'bad_request' });
+        await expect(readMishmarotBoard(WEEK, null, null)).rejects.toMatchObject({ reason: 'outdated' });
     });
 
     it.each([
