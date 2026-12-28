@@ -6,8 +6,8 @@ import { constraintSubmissionsKey, employeeConstraintsKey } from '@/api/queries'
 import { loadStatus } from '@/api/query';
 import { notify } from '@/lib/notify';
 import { addDays, upcomingSunday } from '@/lib/dates';
-import type { WeeklyConstraintCreate } from '@/types';
-import { toggleInList } from './tapCycle';
+import type { LongShiftMark, WeeklyConstraintCreate } from '@/types';
+import { toggleInList, toggleLongInList, withoutBlocked } from './tapCycle';
 
 interface UseWeeklyConstraintsProps {
     employeeId: number | undefined;
@@ -20,15 +20,18 @@ interface UseWeeklyConstraintsProps {
 interface WeekBoard {
     // One mark per board row and date
     constraints: WeeklyConstraintCreate[];
+    // The cells the employee can work as a long (12-hour) shift
+    longShifts: LongShiftMark[];
     note: string | null;
     // True when the week isn't saved yet and shows the employee's default constraints
     usesDefaults: boolean;
 }
 
 // The user's unsaved edits of the shown week
-type WeekDraft = Pick<WeekBoard, 'constraints' | 'note'>;
+type WeekDraft = Pick<WeekBoard, 'constraints' | 'longShifts' | 'note'>;
 
 const NO_CONSTRAINTS: WeeklyConstraintCreate[] = [];
+const NO_LONG_SHIFTS: LongShiftMark[] = [];
 
 /** Every employee's board starts with this key. */
 export const allConstraintBoardsKey = ['constraintBoard'] as const;
@@ -54,7 +57,12 @@ const constraintBoardQuery = (employeeId: number | undefined, startDate: string,
                 constraint_type: c.constraint_type
             });
         });
-        return { constraints, note: response.note || null, usesDefaults: response.uses_defaults };
+        return {
+            constraints,
+            longShifts: response.long_shifts,
+            note: response.note || null,
+            usesDefaults: response.uses_defaults,
+        };
     },
     enabled: !!employeeId,
 });
@@ -80,6 +88,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager, initialStartDate }
     const [draft, setDraft] = useState<WeekDraft | null>(null);
 
     const constraintsList = draft?.constraints ?? server?.constraints ?? NO_CONSTRAINTS;
+    const longShifts = draft?.longShifts ?? server?.longShifts ?? NO_LONG_SHIFTS;
     const note = draft ? draft.note : server?.note ?? null;
 
     // Moving to another week drops the unsaved edits of this one
@@ -100,6 +109,9 @@ export const useWeeklyConstraints = ({ employeeId, isManager, initialStartDate }
             const base = prev ?? server;
             return {
                 note: base.note,
+                // A cell that turns "cannot work" keeps its long mark until the save, so tapping
+                // through it to another mark doesn't lose it
+                longShifts: base.longShifts,
                 constraints: toggleInList(
                     base.constraints,
                     c => c.date === date && c.group_id === groupId,
@@ -110,15 +122,33 @@ export const useWeeklyConstraints = ({ employeeId, isManager, initialStartDate }
         });
     }, [employeeId, isManager, server]);
 
+    /** Turns the cell's "can work a long shift" mark on or off; its constraint stays. Not on a "cannot work" cell. */
+    const toggleLongShift = useCallback((date: string, groupId: number) => {
+        if (!server) return;
+        const isCell = (mark: { date: string; group_id: number }) => mark.date === date && mark.group_id === groupId;
+        setDraft(prev => {
+            const base = prev ?? server;
+            const longShifts = toggleLongInList(base.longShifts, base.constraints, isCell, { group_id: groupId, date });
+            return longShifts === base.longShifts ? prev : { note: base.note, constraints: base.constraints, longShifts };
+        });
+    }, [server]);
+
     const setNote = useCallback((value: string | null) => {
         if (!server) return;
-        setDraft(prev => ({ constraints: (prev ?? server).constraints, note: value }));
+        setDraft(prev => {
+            const { constraints, longShifts } = prev ?? server;
+            return { constraints, longShifts, note: value };
+        });
     }, [server]);
 
     // --- API Interactions ---
     const saveMutation = useMutation({
         mutationFn: (week: { employeeId: number; startDate: string; endDate: string; draft: WeekDraft }) =>
-            syncEmployeeConstraints(week.employeeId, week.startDate, week.endDate, week.draft),
+            syncEmployeeConstraints(week.employeeId, week.startDate, week.endDate, {
+                constraints: week.draft.constraints,
+                note: week.draft.note,
+                long_shifts: week.draft.longShifts,
+            }),
         onSuccess: (_response, week) => {
             // The week is saved now: it keeps these marks even when the defaults change
             queryClient.setQueryData(
@@ -138,7 +168,13 @@ export const useWeeklyConstraints = ({ employeeId, isManager, initialStartDate }
         // Never save over a week that didn't load: the payload would replace it with an empty list
         if (!employeeId || !server) return false;
         const shown = draft ?? server;
-        const saved: WeekDraft = { constraints: shown.constraints, note: shown.note };
+        const saved: WeekDraft = {
+            constraints: shown.constraints,
+            longShifts: withoutBlocked(
+                shown.longShifts, shown.constraints, (a, b) => a.date === b.date && a.group_id === b.group_id
+            ),
+            note: shown.note,
+        };
         try {
             await saveMutation.mutateAsync({ employeeId, startDate: syncStartDate, endDate: syncEndDate, draft: saved });
             // Edits made while saving stay unsaved
@@ -157,6 +193,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager, initialStartDate }
     return {
         // State
         constraintsList,
+        longShifts,
         note,
         usesDefaults: server?.usesDefaults ?? false,
         // True once the user changed something since the last load or save
@@ -171,6 +208,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager, initialStartDate }
         setNote,
         setSyncStartDate,
         toggleConstraint,
+        toggleLongShift,
         saveConstraints,
         reload
     };

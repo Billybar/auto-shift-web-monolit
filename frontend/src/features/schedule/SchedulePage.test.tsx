@@ -136,8 +136,8 @@ describe('SchedulePage', () => {
             id: 1, location_id: location, work_streak_scope: rules.work_streak_scope ?? 'rolling',
             limit_weekend_streak: rules.limit_weekend_streak ?? false,
         }));
-        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
-        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: DANA.id, constraints: [] });
+        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false, long_shifts: [] });
+        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: DANA.id, constraints: [], long_shifts: [] });
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(MORNING.id, { location_id: LOCATION })]);
         vi.mocked(getConstraintSubmissionStatus).mockResolvedValue({ week_start: '', pending_employee_ids: [] });
         setPublished(false);

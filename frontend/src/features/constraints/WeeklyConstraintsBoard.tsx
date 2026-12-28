@@ -26,6 +26,8 @@ export interface WeeklyConstraintsBoardProps {
 }
 
 type BoardMode = 'week' | 'defaults';
+// What a tap on a cell sets: its constraint, or the "can work a long shift" mark beside it
+type TapMode = 'constraint' | 'long';
 
 // 0 = Sunday ... 6 = Saturday, like the API's day_of_week
 const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -35,6 +37,18 @@ const MODES: { mode: BoardMode; label: string }[] = [
     { mode: 'week', label: 'אילוצים לשבוע' },
     { mode: 'defaults', label: 'אילוצים קבועים' },
 ];
+
+const TAP_MODES: { tapMode: TapMode; label: string; activeClasses: string }[] = [
+    { tapMode: 'constraint', label: 'אילוצים', activeClasses: 'bg-blue-600 text-white border-blue-600' },
+    { tapMode: 'long', label: 'משמרת ארוכה', activeClasses: 'bg-violet-600 text-white border-violet-600' },
+];
+
+const tapHelp = (tapMode: TapMode, isManager: boolean): string => {
+    if (tapMode === 'long') return 'לחץ על תא כדי לסמן או לבטל: יכול משמרת ארוכה (12 שעות). הסימון לא משנה את האילוץ בתא';
+    return isManager
+        ? 'לחץ על תא: פנוי ➔ לא יכול ➔ מעדיף ➔ חייב'
+        : 'לחץ על תא כדי לשנות: פנוי ➔ לא יכול ➔ מעדיף';
+};
 
 export default function WeeklyConstraintsBoard({
     employeeId,
@@ -58,6 +72,9 @@ export default function WeeklyConstraintsBoard({
     );
 
     const [mode, setMode] = useState<BoardMode>('week');
+    // Always opens on the constraints, so nobody marks long shifts by mistake
+    const [tapMode, setTapMode] = useState<TapMode>('constraint');
+    const longMode = tapMode === 'long';
     // Ids that link the week and note labels to their fields, unique per board
     const weekStartId = useId();
     const noteId = useId();
@@ -99,9 +116,7 @@ export default function WeeklyConstraintsBoard({
                        אילוצים עבור:  {employeeName}
                     </h2>
                     <p className="text-sm text-slate-500 mt-1">
-                        {isManager
-                            ? 'לחץ על תא: פנוי ➔ לא יכול ➔ מעדיף ➔ חייב'
-                            : 'לחץ על תא כדי לשנות: פנוי ➔ לא יכול ➔ מעדיף'}
+                        {tapHelp(tapMode, isManager)}
                     </p>
                 </div>
 
@@ -154,6 +169,26 @@ export default function WeeklyConstraintsBoard({
                 </InlineAlert>
             )}
 
+            {/* What a tap marks */}
+            {!loadError && (
+                <div role="group" aria-label="מה מסמנים בלחיצה על תא" className="flex flex-wrap items-center gap-2 mb-3">
+                    <span className="text-sm text-slate-600">סימון:</span>
+                    {TAP_MODES.map(({ tapMode: option, label, activeClasses }) => (
+                        <button
+                            key={option}
+                            type="button"
+                            aria-pressed={tapMode === option}
+                            onClick={() => setTapMode(option)}
+                            className={`px-3 py-1.5 text-sm rounded-full border transition font-medium ${
+                                tapMode === option ? activeClasses : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                            }`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+            )}
+
             {/* If the board didn't load, show why instead of an empty grid that could be saved over it */}
             {loadError ? (
                 <InlineAlert
@@ -172,7 +207,9 @@ export default function WeeklyConstraintsBoard({
                     isLoadingShifts={isLoadingShifts}
                     getType={(date, groupId) =>
                         weekly.constraintsList.find(c => c.date === date && c.group_id === groupId)?.constraint_type}
-                    onToggle={weekly.toggleConstraint}
+                    isLong={(date, groupId) => weekly.longShifts.some(m => m.date === date && m.group_id === groupId)}
+                    longMode={longMode}
+                    onToggle={longMode ? weekly.toggleLongShift : weekly.toggleConstraint}
                 />
             ) : (
                 <ConstraintsGrid
@@ -182,7 +219,11 @@ export default function WeeklyConstraintsBoard({
                     isLoadingShifts={isLoadingShifts}
                     getType={(day, groupId) =>
                         defaults.defaults.find(c => c.day_of_week === Number(day) && c.group_id === groupId)?.constraint_type}
-                    onToggle={(day, groupId) => defaults.toggleDefault(Number(day), groupId)}
+                    isLong={(day, groupId) =>
+                        defaults.longShifts.some(m => m.day_of_week === Number(day) && m.group_id === groupId)}
+                    longMode={longMode}
+                    onToggle={(day, groupId) =>
+                        (longMode ? defaults.toggleDefaultLongShift : defaults.toggleDefault)(Number(day), groupId)}
                 />
             )}
 

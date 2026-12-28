@@ -93,6 +93,60 @@ def _validate_board_marks(
     return wanted
 
 
+def _validate_long_marks(
+        marks: Iterable[Tuple[int, Hashable]],
+        board_group_ids: Set[int],
+        constraints: Dict[Tuple[int, Hashable], schemas.ConstraintType],
+) -> Set[Tuple[int, Hashable]]:
+    """
+    Validates long-shift marks given as (group_id, slot): the group must be a row of the employee's
+    board (400). Returns the distinct marks, without those on a cell that constraints (the validated
+    marks of the same save) says the employee cannot work.
+    """
+    marks = set(marks)
+    if any(group_id not in board_group_ids for group_id, _ in marks):
+        raise HTTPException(status_code=400, detail="Long shift group is not part of the employee's location.")
+    return {mark for mark in marks if constraints.get(mark) != schemas.ConstraintType.CANNOT_WORK}
+
+
+def _long_shifts_on_board(
+        db: Session,
+        employee_id: int,
+        start_date: date,
+        end_date: date,
+        marks: List[default_constraints_service.EffectiveConstraint],
+        using_defaults: Set[default_constraints_service.EmployeeWeek],
+) -> List[schemas.LongShiftMark]:
+    """
+    The employee's long-shift marks on the rows of their current board. Marks of other rows (history)
+    apply to nothing, and sending one back in a save would be refused.
+    """
+    long_shifts = default_constraints_service.effective_long_shifts(
+        db, [employee_id], start_date, end_date, marks, using_defaults
+    )
+    if not long_shifts:
+        return []
+    location_id = db.execute(
+        select(models.Employee.location_id).where(models.Employee.id == employee_id)
+    ).scalar_one()
+    board_group_ids = default_constraints_service.board_group_ids(db, location_id)
+    return [schemas.LongShiftMark.model_validate(mark) for mark in long_shifts if mark.group_id in board_group_ids]
+
+
+def _default_constraints_response(db: Session, employee: models.Employee) -> schemas.DefaultConstraintsResponse:
+    return schemas.DefaultConstraintsResponse(
+        employee_id=employee.id,
+        constraints=[
+            schemas.DefaultConstraintItem.model_validate(item)
+            for item in default_constraints_service.get_template(db, employee)
+        ],
+        long_shifts=[
+            schemas.DefaultLongShiftMark.model_validate(item)
+            for item in default_constraints_service.get_long_template(db, employee)
+        ],
+    )
+
+
 @router.get("/", response_model=schemas.WeeklyDataResponse)
 def read_constraints(
         employee_id: int,
@@ -107,6 +161,7 @@ def read_constraints(
     with both group_id and shift_id. Marks of a group with no shifts left (history) apply to nothing
     and are not returned.
     A week the employee hasn't submitted shows their default constraints (id None, uses_defaults).
+    long_shifts are the rows and dates the employee agreed to work as a 12-hour shift, one item per row.
     """
     _verify_employee_access(db, current_user, employee_id)
 
@@ -146,6 +201,7 @@ def read_constraints(
         constraints=constraints,
         note=note_text,
         uses_defaults=bool(using_defaults),
+        long_shifts=_long_shifts_on_board(db, employee_id, start_date, end_date, marks, using_defaults),
     )
 
 
@@ -166,6 +222,8 @@ def sync_weekly_constraints(
     read as the shift's group; items that land on the same row and date must agree. Rows of the
     employee's current board in the range are replaced. Rows of groups that are no longer on it
     (history kept by a merge, or another location) are left untouched.
+    long_shifts replaces the long-shift marks the same way (a mark on a "cannot work" cell is dropped);
+    left out, as installed mobile builds do, the marks the board shows are kept.
     Saving submits the week: from then on it uses only what was saved, never the employee's defaults.
     """
     _verify_employee_access(db,current_user, employee_id)
@@ -209,6 +267,28 @@ def sync_weekly_constraints(
         existing_must_work,
     )
 
+    wanted_long: Optional[Set[Tuple[int, date]]] = None
+    if payload.long_shifts is not None:
+        if any(mark.date < start_date or mark.date > end_date for mark in payload.long_shifts):
+            raise HTTPException(status_code=400, detail="Long shift date out of the sync range.")
+        wanted_long = _validate_long_marks(
+            ((mark.group_id, mark.date) for mark in payload.long_shifts), board_group_ids, wanted
+        )
+
+    # Every week the range covers; saving submits them all (step 4)
+    weeks = {
+        default_constraints_service.week_start_of(start_date + timedelta(days=offset))
+        for offset in range((end_date - start_date).days + 1)
+    }
+    if wanted_long is None:
+        # Before anything decides the week: one that still shows the defaults keeps their long shifts
+        for week_start in sorted(weeks):
+            default_constraints_service.keep_default_long_shifts(db, [employee_id], week_start)
+    else:
+        default_constraints_service.replace_long_shifts(
+            db, employee_id, start_date, end_date, board_group_ids, wanted_long
+        )
+
     # 2. Delete the existing constraints of this employee's board in this date range
     delete_stmt = delete(models.WeeklyConstraint).where(
         models.WeeklyConstraint.employee_id == employee_id,
@@ -232,11 +312,7 @@ def sync_weekly_constraints(
         db, [employee_id], start_date,
         note=payload.note if payload.note is not None else default_constraints_service.UNSET,
     )
-    other_weeks = {
-        default_constraints_service.week_start_of(start_date + timedelta(days=offset))
-        for offset in range((end_date - start_date).days + 1)
-    } - {start_date}
-    for week_start in sorted(other_weeks):
+    for week_start in sorted(weeks - {start_date}):
         default_constraints_service.mark_submitted(db, [employee_id], week_start)
 
     # Commit everything together atomically
@@ -260,13 +336,7 @@ def read_default_constraints(
     """
     _verify_employee_access(db, current_user, employee_id)
     employee = _get_employee(db, employee_id)
-    return schemas.DefaultConstraintsResponse(
-        employee_id=employee_id,
-        constraints=[
-            schemas.DefaultConstraintItem.model_validate(item)
-            for item in default_constraints_service.get_template(db, employee)
-        ],
-    )
+    return _default_constraints_response(db, employee)
 
 
 @router.put("/defaults", response_model=schemas.DefaultConstraintsResponse)
@@ -280,6 +350,7 @@ def replace_default_constraints(
     Replaces the employee's default week with the payload (state replacement, one mark per board
     row and day of week). Weeks already submitted keep what was saved; the others show the new
     defaults. Below scheduler, MUST_WORK marks may only be resent as they are.
+    long_shifts replaces the default long-shift marks; left out, they stay as they are.
     """
     _verify_employee_access(db, current_user, employee_id)
     employee = _get_employee(db, employee_id)
@@ -291,23 +362,23 @@ def replace_default_constraints(
         for item in current
         if item.constraint_type == schemas.ConstraintType.MUST_WORK
     }
+    board_group_ids = default_constraints_service.board_group_ids(db, employee.location_id)
     wanted = _validate_board_marks(
         ((item.group_id, item.day_of_week, item.constraint_type) for item in payload.constraints),
-        default_constraints_service.board_group_ids(db, employee.location_id),
+        board_group_ids,
         can_set_must_work,
         existing_must_work,
     )
+    wanted_long = None
+    if payload.long_shifts is not None:
+        wanted_long = _validate_long_marks(
+            ((mark.group_id, mark.day_of_week) for mark in payload.long_shifts), board_group_ids, wanted
+        )
 
-    default_constraints_service.replace_template(db, employee, wanted)
+    default_constraints_service.replace_template(db, employee, wanted, wanted_long)
     db.commit()
 
-    return schemas.DefaultConstraintsResponse(
-        employee_id=employee_id,
-        constraints=[
-            schemas.DefaultConstraintItem.model_validate(item)
-            for item in default_constraints_service.get_template(db, employee)
-        ],
-    )
+    return _default_constraints_response(db, employee)
 
 
 @router.get("/submission-status", response_model=schemas.ConstraintSubmissionStatusResponse)

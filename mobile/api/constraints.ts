@@ -1,7 +1,7 @@
 // mobile/api/constraints.ts
 import { apiClient } from './client';
 import type {
-    DefaultConstraint,
+    DefaultConstraintsPayload,
     DefaultConstraintsResponse,
     SyncConstraintsPayload,
     SyncConstraintsResponse,
@@ -50,11 +50,11 @@ export const getDefaultConstraints = async (employeeId: number): Promise<Default
 /** Replaces the employee's whole default week. */
 export const saveDefaultConstraints = async (
     employeeId: number,
-    constraints: DefaultConstraint[]
+    payload: DefaultConstraintsPayload
 ): Promise<DefaultConstraintsResponse> => {
     const response = await apiClient.put<DefaultConstraintsResponse>(
         '/api/constraints/defaults',
-        { constraints },
+        payload,
         { params: { employee_id: employeeId } }
     );
     return response.data;

@@ -53,7 +53,7 @@ Within those rules, it looks for the schedule with the fewest penalties:
 
 ## 2. See why each person got their shifts
 
-On the right is the team list. Hover the number next to a name (that's their shift count for the week) to see their week: red for can't work, blue for prefers, green for must work, and a check mark on each assigned shift.
+On the right is the team list. Hover the number next to a name (that's their shift count for the week) to see their week: red for can't work, blue for prefers, green for must work, violet for can work a long (12-hour) shift, and a check mark on each assigned shift. A cell with two colors has two marks, for example prefers it and can do it long.
 
 ## 3. Change it by hand
 
@@ -76,7 +76,8 @@ Click **צפה כעובד** (View as an employee) in the yellow bar. You're now 
 - The schedule shows the week you just published. Before publishing, an employee sees only "not published yet".
 - The menu (AutoShift, top right) has fewer pages: employees can't manage the team or the settings.
 - Open **אילוצים** (Constraints). This is where employees submit their availability. Click a cell to cycle it: פנוי (available), then לא יכול (can't), then מעדיף (prefer). Add a note under הערות לשבוע זה (notes for this week), and click **שמור אילוצים** (Save constraints).
-- Switch to **אילוצים קבועים** (Fixed constraints) at the top of the board. This is your default week: יוסי can't work Sunday mornings and prefers Tuesday evenings. Every week you haven't saved starts from it, and auto-assign respects it even if you never open the app. Click **שמור אילוצים קבועים** (Save fixed constraints) to change it. The two seeded weeks already have saved constraints, so set **תאריך תחילת שבוע** (week start date) two weeks later to see a week filled from the defaults. A week you saved or the manager published keeps what it had.
+- Can you stretch a shift to 12 hours? Click **משמרת ארוכה** (Long shift) above the board, then click the shifts you could do long. The mark is separate from your other marks, so a cell can be both preferred and long; it then splits into two colors. It only tells the manager you agree: auto-assign doesn't use it, and the manager sets a longer shift by hand. Click **אילוצים** to go back to the regular marks.
+- Switch to **אילוצים קבועים** (Fixed constraints) at the top of the board. This is your default week: יוסי can't work Sunday mornings prefers Tuesday evenings, and can do a long Wednesday morning. Every week you haven't saved starts from it, and auto-assign respects it even if you never open the app. Click **שמור אילוצים קבועים** (Save fixed constraints) to change it. The two seeded weeks already have saved constraints, so set **תאריך תחילת שבוע** (week start date) two weeks later to see a week filled from the defaults. A week you saved or the manager published keeps what it had.
 
 Click **צפה כמנהל** (View as the manager) to switch back. Run auto-assign again and the engine works from the availability you just changed.
 

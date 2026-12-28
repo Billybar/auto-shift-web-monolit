@@ -71,9 +71,9 @@ describe('EmployeesPage', () => {
         vi.mocked(updateEmployee).mockResolvedValue(ACTIVE);
         vi.mocked(updateEmployeeSettings).mockResolvedValue({});
         vi.mocked(deleteEmployee).mockResolvedValue();
-        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
+        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false, long_shifts: [] });
         vi.mocked(syncEmployeeConstraints).mockResolvedValue({ detail: 'ok', saved_constraints_count: 1 });
-        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 1, constraints: [] });
+        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 1, constraints: [], long_shifts: [] });
         vi.mocked(getShiftDefinitions).mockResolvedValue([testShift(1)]);
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(1)]);
     });
@@ -342,7 +342,7 @@ describe('EmployeesPage', () => {
         await user.click(save);
 
         await waitFor(() => expect(notify.success).toHaveBeenCalledWith('האילוצים נשמרו'));
-        expect(syncEmployeeConstraints).toHaveBeenCalledWith(1, expect.any(String), expect.any(String), { constraints: [], note: null });
+        expect(syncEmployeeConstraints).toHaveBeenCalledWith(1, expect.any(String), expect.any(String), { constraints: [], note: null, long_shifts: [] });
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
 });

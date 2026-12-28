@@ -748,10 +748,19 @@ class WeeklyConstraintResponse(WeeklyConstraintBase):
     group_id: int
     shift_id: int
 
+class LongShiftMark(BaseModel):
+    """The employee can work this board row (group) as a long, 12-hour shift on this date."""
+    group_id: int
+    date: date
+
+    model_config = ConfigDict(from_attributes=True)
+
 # wrapper schema for Submitting Constraints + Note
 class SyncConstraintsPayload(BaseModel):
     constraints: List[WeeklyConstraintCreate]
     note: Optional[str] = None
+    # The whole range's long-shift marks (state replacement); left out, they stay as they are
+    long_shifts: Optional[List[LongShiftMark]] = None
 
 class SyncConstraintsResponse(BaseModel):
     detail: str
@@ -763,6 +772,8 @@ class WeeklyDataResponse(BaseModel):
     note: Optional[str] = None
     # True when the week isn't submitted and shows the employee's default constraints
     uses_defaults: bool = False
+    # One item per board row and date (not per shift, unlike constraints)
+    long_shifts: List[LongShiftMark] = []
 
 class DefaultConstraintItem(BaseModel):
     """One mark of the employee's default week: a board row (group) on a day of the week."""
@@ -773,13 +784,24 @@ class DefaultConstraintItem(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class DefaultLongShiftMark(BaseModel):
+    """The employee can usually work this board row (group) as a long shift on this day of the week."""
+    group_id: int
+    # 0 = Sunday ... 6 = Saturday
+    day_of_week: int = Field(ge=0, le=6)
+
+    model_config = ConfigDict(from_attributes=True)
+
 class DefaultConstraintsPayload(BaseModel):
     """The employee's whole default week (state replacement)."""
     constraints: List[DefaultConstraintItem]
+    # Left out, the default long-shift marks stay as they are
+    long_shifts: Optional[List[DefaultLongShiftMark]] = None
 
 class DefaultConstraintsResponse(BaseModel):
     employee_id: int
     constraints: List[DefaultConstraintItem]
+    long_shifts: List[DefaultLongShiftMark] = []
 
 class ConstraintSubmissionStatusResponse(BaseModel):
     """Employees of the location whose week isn't submitted yet (it shows their defaults)."""

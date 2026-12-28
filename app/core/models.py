@@ -516,6 +516,59 @@ class EmployeeDefaultConstraint(Base):
     )
 
 
+class WeeklyLongShift(Base):
+    """
+    An employee's consent to stretch one constraints-board row (a ConstraintGroup) on one date to a
+    long, 12-hour shift. A row means yes. It is consent only, neither a wish nor a limit: it stands
+    beside the cell's WeeklyConstraint, if any, and the engine and the schedule check ignore it.
+    Read it through default_constraints_service.effective_long_shifts.
+    """
+    __tablename__ = "weekly_long_shifts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    employee_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("employees.id", ondelete="CASCADE", name="fk_weekly_long_shifts_employee_id"),
+        index=True,
+    )
+    group_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("constraint_groups.id", ondelete="CASCADE", name="fk_weekly_long_shifts_group_id"),
+        index=True,
+    )
+    date: Mapped[date] = mapped_column(Date, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("employee_id", "group_id", "date", name="uix_weekly_long_shift_employee_group_date"),
+    )
+
+
+class EmployeeDefaultLongShift(Base):
+    """
+    The long-shift consents of the employee's default week: one constraints-board row on one day of
+    the week (0=Sunday ... 6=Saturday). A week that uses the defaults uses these too.
+    """
+    __tablename__ = "employee_default_long_shifts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    employee_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("employees.id", ondelete="CASCADE", name="fk_employee_default_long_shifts_employee_id"),
+        index=True,
+    )
+    group_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("constraint_groups.id", ondelete="CASCADE", name="fk_employee_default_long_shifts_group_id"),
+        index=True,
+    )
+    day_of_week: Mapped[int] = mapped_column(Integer)
+
+    __table_args__ = (
+        UniqueConstraint("employee_id", "group_id", "day_of_week", name="uix_default_long_shift_employee_group_day"),
+        CheckConstraint("day_of_week BETWEEN 0 AND 6", name="ck_default_long_shift_day_of_week"),
+    )
+
+
 class WeeklyNote(Base):
     """
     The employee's record for one week (starting Sunday): their free-text note, and when the week

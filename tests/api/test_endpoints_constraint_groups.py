@@ -4,7 +4,9 @@ import datetime
 from sqlalchemy import select
 
 from app.core.enums import ConstraintType
-from app.core.models import ConstraintGroup, ShiftDefinition, WeeklyConstraint
+from app.core.models import (
+    ConstraintGroup, EmployeeDefaultLongShift, ShiftDefinition, WeeklyConstraint, WeeklyLongShift,
+)
 from main import app
 from tests.factories import admin_user, login_as, make_employee, make_location, make_shift, scheduler_user
 
@@ -252,3 +254,54 @@ def test_split_copies_the_default_constraints(client, db_session):
         (employee.id, merged, 2, ConstraintType.CANNOT_WORK),
         (employee.id, new_group, 2, ConstraintType.CANNOT_WORK),
     }
+
+
+def _long_marks(db):
+    """The stored long-shift marks: {(group, date)} of the weeks and {(group, day)} of the default week."""
+    db.expire_all()
+    weekly = db.execute(select(WeeklyLongShift.group_id, WeeklyLongShift.date)).tuples().all()
+    default = db.execute(select(EmployeeDefaultLongShift.group_id, EmployeeDefaultLongShift.day_of_week)).tuples().all()
+    return sorted(weekly), sorted(default)
+
+
+def test_merge_moves_long_shift_marks_without_duplicates(client, db_session):
+    location = make_location(db_session)
+    reception = make_shift(db_session, location, "בוקר קבלה", "06:45", "15:00")
+    guard = make_shift(db_session, location, "בוקר מאבטח", "06:45", "15:00")
+    employee = make_employee(db_session, location)
+    target, source = reception.constraint_group_id, guard.constraint_group_id
+    for group_id, on_date, day in ((target, SUNDAY, 0), (source, SUNDAY, 0), (source, MONDAY, 1)):
+        db_session.add(WeeklyLongShift(employee_id=employee.id, group_id=group_id, date=on_date))
+        db_session.add(EmployeeDefaultLongShift(employee_id=employee.id, group_id=group_id, day_of_week=day))
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = client.post(f"/api/constraint-groups/{target}/merge", json={"source_group_id": source})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert db_session.get(ConstraintGroup, source) is None
+    assert _long_marks(db_session) == ([(target, SUNDAY), (target, MONDAY)], [(target, 0), (target, 1)])
+
+
+def test_split_copies_the_long_shift_marks(client, db_session):
+    location = make_location(db_session)
+    reception = make_shift(db_session, location, "בוקר קבלה", "06:45", "15:00")
+    guard = make_shift(db_session, location, "בוקר מאבטח", "06:45", "15:00")
+    employee = make_employee(db_session, location)
+    merged = reception.constraint_group_id
+    old = guard.constraint_group
+    guard.constraint_group = reception.constraint_group
+    db_session.delete(old)
+    db_session.add(WeeklyLongShift(employee_id=employee.id, group_id=merged, date=SUNDAY))
+    db_session.add(EmployeeDefaultLongShift(employee_id=employee.id, group_id=merged, day_of_week=2))
+    db_session.commit()
+    login_as(app, admin_user())
+
+    response = client.post(f"/api/constraint-groups/{merged}/split", json={"shift_id": guard.id})
+    app.dependency_overrides.clear()
+
+    new_group = response.json()["id"]
+    assert _long_marks(db_session) == (
+        sorted([(merged, SUNDAY), (new_group, SUNDAY)]), sorted([(merged, 2), (new_group, 2)]),
+    )

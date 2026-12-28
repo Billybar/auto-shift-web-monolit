@@ -12,17 +12,25 @@ WeeklyConstraint rows. An (employee, week starting Sunday) uses the defaults whe
 
 Everything that reads availability goes through effective_constraints, so the board, the solver
 and the schedule checker agree.
+
+Long-shift marks (WeeklyLongShift, and EmployeeDefaultLongShift in the default week) follow the same
+rule: an employee's consent to work a board row as a 12-hour shift. They live beside the constraints,
+so a cell can be both "prefer to" and long, and effective_long_shifts is their only reader. The
+engine doesn't use them.
 """
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.enums import ConstraintType
-from app.core.models import EmployeeDefaultConstraint, Employee, ShiftDefinition, WeeklyConstraint, WeeklyNote
+from app.core.models import (
+    Employee, EmployeeDefaultConstraint, EmployeeDefaultLongShift, ShiftDefinition, WeeklyConstraint, WeeklyLongShift,
+    WeeklyNote,
+)
 from app.services.shift_demand_service import system_day_of_week
 
 # mark_submitted(note=UNSET) leaves the note as it is
@@ -40,6 +48,14 @@ class EffectiveConstraint:
     constraint_type: ConstraintType
     # None when the mark comes from the employee's defaults
     row_id: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class EffectiveLongShift:
+    """An employee's consent to a long shift on one board row and date, saved or from the defaults."""
+    employee_id: int
+    group_id: int
+    date: date
 
 
 def week_start_of(on_date: date) -> date:
@@ -154,6 +170,124 @@ def effective_constraints(
     return result, using_defaults
 
 
+def effective_long_shifts(
+    db: Session,
+    employee_ids: Iterable[int],
+    start_date: date,
+    end_date: date,
+    marks: Iterable[EffectiveConstraint],
+    using_defaults: Set[EmployeeWeek],
+) -> List[EffectiveLongShift]:
+    """
+    The employees' long-shift marks in [start_date, end_date]: the saved rows of decided weeks, and
+    the default marks of the weeks that use the defaults. marks and using_defaults are what
+    effective_constraints returned for the same employees and dates. A mark on a cell the employee
+    cannot work is left out.
+    """
+    employee_ids = sorted(set(employee_ids))
+    if not employee_ids or end_date < start_date:
+        return []
+
+    cells: Set[Tuple[int, int, date]] = {
+        (emp_id, group_id, on_date)
+        for emp_id, group_id, on_date in db.execute(
+            select(WeeklyLongShift.employee_id, WeeklyLongShift.group_id, WeeklyLongShift.date).where(
+                WeeklyLongShift.employee_id.in_(employee_ids),
+                WeeklyLongShift.date >= start_date,
+                WeeklyLongShift.date <= end_date,
+            )
+        ).tuples()
+        if (emp_id, week_start_of(on_date)) not in using_defaults
+    }
+
+    if using_defaults:
+        items = db.execute(
+            select(
+                EmployeeDefaultLongShift.employee_id,
+                EmployeeDefaultLongShift.group_id,
+                EmployeeDefaultLongShift.day_of_week,
+            ).where(EmployeeDefaultLongShift.employee_id.in_({emp_id for emp_id, _ in using_defaults}))
+        ).tuples().all()
+        weeks = {week for _, week in using_defaults}
+        for emp_id, group_id, day in items:
+            for week in weeks:
+                on_date = week + timedelta(days=day)
+                if (emp_id, week) in using_defaults and start_date <= on_date <= end_date:
+                    cells.add((emp_id, group_id, on_date))
+
+    cells -= {
+        (mark.employee_id, mark.group_id, mark.date)
+        for mark in marks
+        if mark.constraint_type == ConstraintType.CANNOT_WORK
+    }
+    return [
+        EffectiveLongShift(emp_id, group_id, on_date)
+        for emp_id, group_id, on_date in sorted(cells, key=lambda cell: (cell[0], cell[2], cell[1]))
+    ]
+
+
+def keep_default_long_shifts(db: Session, employee_ids: Iterable[int], week_start: date) -> None:
+    """
+    Saves the default long-shift marks as rows of the week, for the employees whose week still uses
+    the defaults. Call it before anything decides the week (saving marks, mark_submitted) without
+    saying what its long shifts are: publishing, an import, or a save from a client that doesn't
+    send them. Doesn't commit.
+    """
+    employee_ids = set(employee_ids)
+    week_end = week_start + timedelta(days=6)
+    marks, using_defaults = effective_constraints(db, employee_ids, week_start, week_end)
+    on_defaults = {emp_id for emp_id, _ in using_defaults}
+    long_shifts = effective_long_shifts(db, on_defaults, week_start, week_end, marks, using_defaults)
+    if long_shifts:
+        db.execute(pg_insert(WeeklyLongShift).values([
+            {"employee_id": mark.employee_id, "group_id": mark.group_id, "date": mark.date} for mark in long_shifts
+        ]).on_conflict_do_nothing())
+
+
+def replace_long_shifts(
+    db: Session,
+    employee_id: int,
+    start_date: date,
+    end_date: date,
+    board_groups: Set[int],
+    wanted: Iterable[Tuple[int, date]],
+) -> None:
+    """
+    Replaces the employee's long-shift marks of the board's groups in [start_date, end_date] with
+    wanted: (group_id, date) pairs, already validated. Doesn't commit.
+    """
+    db.execute(delete(WeeklyLongShift).where(
+        WeeklyLongShift.employee_id == employee_id,
+        WeeklyLongShift.date >= start_date,
+        WeeklyLongShift.date <= end_date,
+        WeeklyLongShift.group_id.in_(board_groups),
+    ))
+    db.add_all(
+        WeeklyLongShift(employee_id=employee_id, group_id=group_id, date=on_date)
+        for group_id, on_date in sorted(set(wanted))
+    )
+
+
+def get_long_template(db: Session, employee: Employee) -> List[EmployeeDefaultLongShift]:
+    """
+    The long-shift marks of the employee's default week, on their current board. A mark on a cell
+    the defaults say they cannot work is left out.
+    """
+    groups = board_group_ids(db, employee.location_id)
+    blocked = {
+        (item.group_id, item.day_of_week)
+        for item in get_template(db, employee)
+        if item.constraint_type == ConstraintType.CANNOT_WORK
+    }
+    items = db.execute(
+        select(EmployeeDefaultLongShift).where(EmployeeDefaultLongShift.employee_id == employee.id)
+    ).scalars().all()
+    return sorted(
+        (item for item in items if item.group_id in groups and (item.group_id, item.day_of_week) not in blocked),
+        key=lambda item: (item.day_of_week, item.group_id),
+    )
+
+
 def get_template(db: Session, employee: Employee) -> List[EmployeeDefaultConstraint]:
     """The employee's defaults on their current board (rows of groups no longer on it are left out)."""
     groups = board_group_ids(db, employee.location_id)
@@ -167,12 +301,16 @@ def get_template(db: Session, employee: Employee) -> List[EmployeeDefaultConstra
 
 
 def replace_template(
-    db: Session, employee: Employee, wanted: Dict[Tuple[int, int], ConstraintType]
+    db: Session,
+    employee: Employee,
+    wanted: Dict[Tuple[int, int], ConstraintType],
+    long_shifts: Optional[Iterable[Tuple[int, int]]] = None,
 ) -> None:
     """
     Replaces the employee's defaults on their current board with wanted: (group_id, day_of_week) ->
-    type, already validated. Rows of groups no longer on the board are left untouched, as sync does.
-    Flushes; the caller commits.
+    type, already validated, and their default long-shift marks with long_shifts: (group_id,
+    day_of_week) pairs (None leaves them as they are). Rows of groups no longer on the board are left
+    untouched, as sync does. Flushes; the caller commits.
     """
     groups = board_group_ids(db, employee.location_id)
     existing = {
@@ -192,19 +330,28 @@ def replace_template(
         for (group_id, day), c_type in wanted.items()
         if (group_id, day) not in existing
     )
+    if long_shifts is not None:
+        db.execute(delete(EmployeeDefaultLongShift).where(
+            EmployeeDefaultLongShift.employee_id == employee.id, EmployeeDefaultLongShift.group_id.in_(groups),
+        ))
+        db.add_all(
+            EmployeeDefaultLongShift(employee_id=employee.id, group_id=group_id, day_of_week=day)
+            for group_id, day in sorted(set(long_shifts))
+        )
     db.flush()
 
 
 def freeze_week(db: Session, location_id: int, week_start: date) -> None:
     """
     Publishing a week freezes it: every employee of the location whose week still uses the defaults
-    gets them saved as WeeklyConstraint rows, and the week is marked submitted for every employee of
+    gets them saved as WeeklyConstraint and WeeklyLongShift rows, and the week is marked submitted for every employee of
     the location, so a later change to the defaults leaves the published week as it was.
     A week that has ended never uses defaults, so it gets nothing. Flushes; the caller commits.
     """
     employee_ids = list(db.execute(select(Employee.id).where(Employee.location_id == location_id)).scalars().all())
     if not employee_ids or week_start + timedelta(days=6) < date.today():
         return
+    keep_default_long_shifts(db, employee_ids, week_start)
     marks, _ = effective_constraints(db, employee_ids, week_start, week_start + timedelta(days=6))
     db.add_all(
         WeeklyConstraint(

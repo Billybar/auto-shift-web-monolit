@@ -4,16 +4,22 @@ Constraint groups: the rows of the constraints board. Each shift belongs to one 
 group may hold several shifts that employees mark together. WeeklyConstraint rows point at a group.
 
 Regrouping is retroactive, since constraints are read through the group's current shifts. Merge
-and split keep every submitted row: nothing here deletes a WeeklyConstraint.
+and split keep every submitted row: nothing here deletes a WeeklyConstraint. Long-shift marks
+(WeeklyLongShift, EmployeeDefaultLongShift) follow the constraints.
 """
 from dataclasses import dataclass
-from typing import List
+from typing import List, Type, Union
 
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import shift_timing
-from app.core.models import ConstraintGroup, EmployeeDefaultConstraint, ShiftDefinition, WeeklyConstraint
+from app.core.models import (
+    ConstraintGroup, EmployeeDefaultConstraint, EmployeeDefaultLongShift, ShiftDefinition, WeeklyConstraint,
+    WeeklyLongShift,
+)
+
+LongMark = Union[WeeklyLongShift, EmployeeDefaultLongShift]
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,7 @@ def merge(db: Session, target: ConstraintGroup, source: ConstraintGroup) -> Merg
     Where the target already has a row for the same (employee, date), the target's row wins and
     the source's row stays in the emptied source group as history. Default constraints move the
     same way, except that a conflicting source default is dropped (a template isn't history).
+    Long-shift marks move too; one the target already has is the same mark, so the source's is dropped.
     The source group is deleted when nothing is left in it. Flushes; the caller commits.
     """
     for shift in list(source.shifts):
@@ -89,6 +96,9 @@ def merge(db: Session, target: ConstraintGroup, source: ConstraintGroup) -> Merg
             db.delete(item)
         else:
             item.group_id = target.id
+
+    _move_long_marks(db, WeeklyLongShift, "date", source.id, target.id)
+    _move_long_marks(db, EmployeeDefaultLongShift, "day_of_week", source.id, target.id)
     db.flush()
 
     if not conflicts:
@@ -97,11 +107,24 @@ def merge(db: Session, target: ConstraintGroup, source: ConstraintGroup) -> Merg
     return MergeResult(moved=moved, conflicts=conflicts)
 
 
+def _move_long_marks(
+    db: Session, model: Type[LongMark], slot: str, source_id: int, target_id: int
+) -> None:
+    """Moves a group's long-shift marks to another group; slot is the column that places a mark in the week."""
+    column = getattr(model, slot)
+    taken = set(db.execute(select(model.employee_id, column).where(model.group_id == target_id)).tuples().all())
+    for mark in db.execute(select(model).where(model.group_id == source_id)).scalars().all():
+        if (mark.employee_id, getattr(mark, slot)) in taken:
+            db.delete(mark)
+        else:
+            mark.group_id = target_id
+
+
 def split(db: Session, group: ConstraintGroup, shift: ShiftDefinition) -> ConstraintGroup:
     """
-    Moves one shift of the group into a new unnamed group of its own. The group's constraint rows
-    and default constraints are copied to the new group, so the shift keeps the availability
-    already submitted for it.
+    Moves one shift of the group into a new unnamed group of its own. The group's constraint rows,
+    default constraints and long-shift marks are copied to the new group, so the shift keeps the
+    availability already submitted for it.
     Flushes; the caller commits.
     """
     new_group = create_group_for(shift)
@@ -122,6 +145,17 @@ def split(db: Session, group: ConstraintGroup, shift: ShiftDefinition) -> Constr
             constraint_type=item.constraint_type,
         )
         for item in defaults
+    )
+    long_marks = db.execute(select(WeeklyLongShift).where(WeeklyLongShift.group_id == group.id)).scalars().all()
+    db.add_all(
+        WeeklyLongShift(employee_id=mark.employee_id, group_id=new_group.id, date=mark.date) for mark in long_marks
+    )
+    default_long_marks = db.execute(
+        select(EmployeeDefaultLongShift).where(EmployeeDefaultLongShift.group_id == group.id)
+    ).scalars().all()
+    db.add_all(
+        EmployeeDefaultLongShift(employee_id=mark.employee_id, group_id=new_group.id, day_of_week=mark.day_of_week)
+        for mark in default_long_marks
     )
     db.flush()
     db.expire(group, ["shifts"])

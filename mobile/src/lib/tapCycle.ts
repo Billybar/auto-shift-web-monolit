@@ -17,6 +17,29 @@ export const nextMark = (current: ConstraintType | undefined, isManager: boolean
 };
 
 /**
+ * Returns the long-shift marks with the cell matched by `isCell` turned on (adding `mark`) or off.
+ * A cell the constraints say "cannot work" can't be marked: the same list comes back.
+ */
+export const toggleLongInList = <L, C extends { constraint_type: ConstraintType }>(
+    longShifts: L[],
+    constraints: C[],
+    isCell: (item: L | C) => boolean,
+    mark: L
+): L[] => {
+    if (constraints.some(c => c.constraint_type === 'cannot_work' && isCell(c))) return longShifts;
+    return longShifts.some(isCell) ? longShifts.filter(item => !isCell(item)) : [...longShifts, mark];
+};
+
+/** The long-shift marks to save: those on a cell the constraints say "cannot work" are dropped. */
+export const withoutBlocked = <L, C extends { constraint_type: ConstraintType }>(
+    longShifts: L[],
+    constraints: C[],
+    isSameCell: (longShift: L, constraint: C) => boolean
+): L[] => longShifts.filter(
+    mark => !constraints.some(c => c.constraint_type === 'cannot_work' && isSameCell(mark, c))
+);
+
+/**
  * Returns the list with the cell matched by `isCell` moved to its next mark (added, changed or removed).
  * `create` builds a new item for a free cell.
  */

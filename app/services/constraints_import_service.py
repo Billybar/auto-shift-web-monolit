@@ -78,6 +78,12 @@ def _apply_constraints_to_db(
     employee_ids = list(valid_constraints.keys())
     end_of_week = start_of_week + timedelta(days=6)
 
+    # The external systems know nothing about long shifts: saved marks stay, and a week that still uses
+    # the defaults keeps its default ones
+    default_constraints_service.keep_default_long_shifts(
+        db, employee_ids, default_constraints_service.week_start_of(start_of_week)
+    )
+
     # 2. Delete existing constraints ONLY for the current week, the employees in the file and
     # this location's board (rows kept as history in a group without shifts stay)
     db.execute(

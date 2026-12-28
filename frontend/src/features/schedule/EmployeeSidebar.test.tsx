@@ -65,7 +65,7 @@ const NO_ROLE_WARNING = 'לעובד אין תפקיד פעיל, ולכן השי�
 describe('EmployeeSidebar', () => {
     beforeEach(() => {
         localStorage.clear();
-        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
+        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false, long_shifts: [] });
     });
 
     describe('the list', () => {
@@ -380,6 +380,7 @@ describe('EmployeeSidebar', () => {
                 ],
                 note: null,
                 uses_defaults: false,
+                long_shifts: [],
             });
             const { user } = renderSidebar({ employeesMap: byId(GUARD_EMP) });
 
@@ -395,10 +396,37 @@ describe('EmployeeSidebar', () => {
             expect(morning[0].querySelector('svg')).not.toBeNull();
             expect(evening[1].querySelector('svg')).not.toBeNull();
             expect(morning[1].querySelector('svg')).toBeNull();
+            expect(screen.queryByText('יכול משמרת ארוכה (12 שעות)')).not.toBeInTheDocument();
+        });
+
+        it('shows where the employee can work a long shift, with a legend', async () => {
+            vi.mocked(getEmployeeConstraints).mockResolvedValue({
+                constraints: [
+                    { id: 1, employee_id: 1, group_id: EVENING.constraint_group_id, shift_id: EVENING.id, date: WEEK[2], constraint_type: 'prefer_to' },
+                ],
+                note: null,
+                uses_defaults: false,
+                long_shifts: [
+                    { group_id: MORNING.constraint_group_id, date: WEEK[3] },
+                    { group_id: EVENING.constraint_group_id, date: WEEK[2] },
+                ],
+            });
+            const { user } = renderSidebar({ employeesMap: byId(GUARD_EMP) });
+
+            const table = await hoverCard(user);
+            await vi.waitFor(() => expect(dayCells(table, 'בוקר')[3]).toHaveClass('bg-violet-400'));
+
+            expect(dayCells(table, 'בוקר')[3]).toHaveAttribute('title', 'יכול משמרת ארוכה (12 שעות)');
+            const both = dayCells(table, 'ערב')[2];
+            expect(both).toHaveAttribute('title', 'מעדיף, יכול משמרת ארוכה (12 שעות)');
+            expect(both.className).toContain('linear-gradient');
+            expect(dayCells(table, 'ערב')[3]).toHaveClass('bg-white');
+            expect(dayCells(table, 'ערב')[3]).not.toHaveAttribute('title');
+            expect(screen.getByText('יכול משמרת ארוכה (12 שעות)')).toBeInTheDocument();
         });
 
         it("says the week shows the defaults, and shows the employee's note", async () => {
-            vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: 'רק בקרים', uses_defaults: true });
+            vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: 'רק בקרים', uses_defaults: true, long_shifts: [] });
             const { user } = renderSidebar({ employeesMap: byId(GUARD_EMP), pendingConstraintIds: new Set([GUARD_EMP.id]) });
 
             await hoverCard(user);

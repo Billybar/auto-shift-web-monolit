@@ -19,11 +19,11 @@ from sqlalchemy.orm import Session
 from app.core import config
 from app.core.enums import ConstraintType, RoleEnum, SoftPreference
 from app.core.models import (
-    Assignment, Client, ConstraintGroup, Employee, EmployeeDefaultConstraint, EmployeePosition, EmployeeSettings,
-    ExternalAccount,
+    Assignment, Client, ConstraintGroup, Employee, EmployeeDefaultConstraint, EmployeeDefaultLongShift,
+    EmployeePosition, EmployeeSettings, ExternalAccount,
     Location, LocationRules, LocationWeights,
     Organization, Position, ScheduleCopy, ScheduleWeek, ShiftDefinition, ShiftDemand, ShiftDemandOverride, User, WeeklyConstraint,
-    WeeklyNote, YalamPostLink, user_clients_association, user_locations_association,
+    WeeklyLongShift, WeeklyNote, YalamPostLink, user_clients_association, user_locations_association,
 )
 from app.core.security import get_password_hash
 from app.services import position_service, shift_demand_service
@@ -65,6 +65,9 @@ _MANAGER = ("רותם", "ברק", "94A3B8", 3, 0, "primary")
 # Positions in _EMPLOYEES of the two who never submit a week: everything reads their default week.
 # Not multiples of 4, so the "must work" marks stay with the other employees.
 _ON_DEFAULTS = (7, 11)
+# Positions of the employees with a few "can work a long shift" marks in the saved weeks: the one the
+# visitor views the app as, another one, and the manager (last in the employees list)
+_LONG_SHIFTERS = (0, 2, -1)
 # Positions in _EMPLOYEES of two employees with opposite soft preferences, so the settings form shows
 # them: (short rest gap, 2 nights in a row, 3 nights in a row). Everyone else is 'normal'
 _SOFT_PREFERENCES = {
@@ -141,6 +144,49 @@ def _default_week(employee: Employee, group_ids: List[int], marks: List[tuple]) 
             employee_id=employee.id, group_id=group_ids[shift_idx], day_of_week=day, constraint_type=constraint_type,
         )
         for day, shift_idx, constraint_type in marks
+    ]
+
+
+def _long_cells(marks: List[tuple], row_count: int) -> List[tuple]:
+    """
+    Two (day, shift index) cells to mark as long: the first "prefer to" of the marks and the first cell
+    without a mark. No randomness, so the other seeded marks stay as they are.
+    """
+    marked = {(day, shift_idx) for day, shift_idx, _ in marks}
+    preferred = min((day, shift_idx) for day, shift_idx, c_type in marks if c_type == ConstraintType.PREFER_TO)
+    free = next(
+        (day, shift_idx) for day in range(7) for shift_idx in range(row_count) if (day, shift_idx) not in marked
+    )
+    return [preferred, free]
+
+
+def _long_shifts_for_week(
+    employees: List[Employee], group_ids: List[int], week_start: date, constraints: List[WeeklyConstraint]
+) -> List[WeeklyLongShift]:
+    """The saved long-shift marks of a week, for the _LONG_SHIFTERS (see _long_cells)."""
+    rows = []
+    for index in _LONG_SHIFTERS:
+        employee = employees[index]
+        marks = [
+            ((row.date - week_start).days, group_ids.index(row.group_id), row.constraint_type)
+            for row in constraints if row.employee_id == employee.id
+        ]
+        rows.extend(
+            WeeklyLongShift(
+                employee_id=employee.id, group_id=group_ids[shift_idx], date=week_start + timedelta(days=day),
+            )
+            for day, shift_idx in _long_cells(marks, len(group_ids))
+        )
+    return rows
+
+
+def _default_long_shifts(
+    employee: Employee, group_ids: List[int], cells: List[tuple]
+) -> List[EmployeeDefaultLongShift]:
+    """The long-shift marks of the employee's default week from (day_of_week, shift index) cells."""
+    return [
+        EmployeeDefaultLongShift(employee_id=employee.id, group_id=group_ids[shift_idx], day_of_week=day)
+        for day, shift_idx in cells
     ]
 
 
@@ -226,7 +272,9 @@ def create_sandbox(db: Session) -> User:
     group_ids = [group.id for group in groups.values()]
     first_week = _upcoming_sunday(date.today())
     for week_start in (first_week, first_week + timedelta(days=7)):
-        db.add_all(_constraints_for_week(employees, group_ids, week_start, rng))
+        constraints = _constraints_for_week(employees, group_ids, week_start, rng)
+        db.add_all(constraints)
+        db.add_all(_long_shifts_for_week(employees, group_ids, week_start, constraints))
 
     # A light default week for both demo views (the manager, and the first employee that
     # switch_role opens). The two seeded weeks have saved marks, so the defaults show from the
@@ -237,10 +285,12 @@ def create_sandbox(db: Session) -> User:
     db.add_all(_default_week(employees[0], group_ids, [
         (0, 0, ConstraintType.CANNOT_WORK), (2, 1, ConstraintType.PREFER_TO),
     ]))
+    db.add_all(_default_long_shifts(employees[0], group_ids, [(3, 0)]))
     # The two who never submit: the board and auto-assign use this default week in every week
     for index in _ON_DEFAULTS:
         marks, _ = _random_marks(rng, len(group_ids))
         db.add_all(_default_week(employees[index], group_ids, marks))
+        db.add_all(_default_long_shifts(employees[index], group_ids, _long_cells(marks, len(group_ids))))
 
     db.commit()
     return manager
@@ -299,7 +349,10 @@ def delete_sandbox(db: Session, org_id: int) -> None:
     db.execute(delete(Assignment).where(
         or_(Assignment.location_id.in_(location_ids), Assignment.employee_id.in_(employee_ids))
     ))
-    for model in (WeeklyConstraint, WeeklyNote, EmployeeDefaultConstraint, EmployeeSettings, EmployeePosition):
+    for model in (
+        WeeklyConstraint, WeeklyLongShift, WeeklyNote, EmployeeDefaultConstraint, EmployeeDefaultLongShift,
+        EmployeeSettings, EmployeePosition,
+    ):
         db.execute(delete(model).where(model.employee_id.in_(employee_ids)))
     db.execute(delete(user_locations_association).where(or_(
         user_locations_association.c.user_id.in_(user_ids),

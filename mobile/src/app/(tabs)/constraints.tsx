@@ -1,6 +1,7 @@
 // mobile/src/app/(tabs)/constraints.tsx
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, TextInput, Platform, useWindowDimensions } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { KeyboardAwareScrollView, KeyboardStickyView } from 'react-native-keyboard-controller';
 import { Save } from 'lucide-react-native';
 import { useAuth } from '../../hooks/useAuth'; // Adjust path to your mobile AuthContext
@@ -8,7 +9,9 @@ import { useAppLocation } from '../../hooks/useLocation'; // Adjust path to your
 import { useWeeklyConstraints } from '../../hooks/useWeeklyConstraints';
 import { useDefaultConstraints } from '../../hooks/useDefaultConstraints';
 import { useBoardRows } from '../../hooks/useBoardRows';
+import { DiagonalFill } from '../../components/diagonal-fill';
 import { InlineAlert } from '../../components/ui/inline-alert';
+import { cellMark } from '../../lib/cellMarks';
 import { addDays } from '../../lib/dates';
 
 // A render error here shows the fallback inside the tab, so the tab bar keeps working
@@ -19,6 +22,13 @@ type BoardMode = 'week' | 'defaults';
 const MODES: { mode: BoardMode; label: string }[] = [
     { mode: 'week', label: 'לשבוע' },
     { mode: 'defaults', label: 'קבועים' },
+];
+
+// What a tap on a cell sets: its constraint, or the "can work a long shift" mark beside it
+type TapMode = 'constraint' | 'long';
+const TAP_MODES: { tapMode: TapMode; label: string; activeClass: string }[] = [
+    { tapMode: 'constraint', label: 'אילוצים', activeClass: 'bg-blue-600 border-blue-600' },
+    { tapMode: 'long', label: 'משמרת ארוכה', activeClass: 'bg-violet-600 border-violet-600' },
 ];
 
 const dayName = (date: string) => new Date(date).toLocaleDateString('he-IL', { weekday: 'short' });
@@ -48,9 +58,14 @@ export default function ConstraintsScreen() {
 
     const [mode, setMode] = useState<BoardMode>('week');
     const isWeek = mode === 'week';
+    const [tapMode, setTapMode] = useState<TapMode>('constraint');
+    const longMode = tapMode === 'long';
+    // The tab stays mounted, so go back to the constraints when leaving it: nobody marks long shifts by mistake
+    useFocusEffect(useCallback(() => () => setTapMode('constraint'), []));
 
     const {
         constraintsList,
+        longShifts,
         syncStartDate,
         isLoading: isLoadingWeek,
         loadError: weekError,
@@ -58,6 +73,7 @@ export default function ConstraintsScreen() {
         weekDays,
         setSyncStartDate,
         toggleConstraint,
+        toggleLongShift,
         saveConstraints,
         reload: reloadWeek,
         note,
@@ -72,10 +88,12 @@ export default function ConstraintsScreen() {
     // Both boards stay loaded, so switching between them keeps unsaved edits
     const {
         defaults,
+        longShifts: defaultLongShifts,
         isLoading: isLoadingDefaults,
         loadError: defaultsError,
         isSubmitting: isSubmittingDefaults,
         toggleDefault,
+        toggleDefaultLongShift,
         saveDefaults,
         reload: reloadDefaults,
     } = useDefaultConstraints({ employeeId: user?.employee_id, isManager: false });
@@ -106,21 +124,14 @@ export default function ConstraintsScreen() {
             ? constraintsList.find(c => c.date === columnKey && c.group_id === groupId)
             : defaults.find(c => c.day_of_week === Number(columnKey) && c.group_id === groupId)
     );
+    const isLongAt = (columnKey: string, groupId: number) => (
+        isWeek
+            ? longShifts.some(m => m.date === columnKey && m.group_id === groupId)
+            : defaultLongShifts.some(m => m.day_of_week === Number(columnKey) && m.group_id === groupId)
+    );
     const toggleCell = (columnKey: string, groupId: number) => {
-        if (isWeek) toggleConstraint(columnKey, groupId);
-        else toggleDefault(Number(columnKey), groupId);
-    };
-
-    // Cell styling logic
-    const getCellDisplay = (columnKey: string, groupId: number) => {
-        const constraint = markAt(columnKey, groupId);
-        if (constraint?.constraint_type === 'cannot_work') {
-            return { label: 'X', bgClass: 'bg-red-100 border-red-300', textClass: 'text-red-700 font-bold' };
-        }
-        if (constraint?.constraint_type === 'prefer_to') {
-            return { label: 'מעדיף', bgClass: 'bg-blue-100 border-blue-300', textClass: 'text-blue-700 font-bold' };
-        }
-        return { label: 'פנוי', bgClass: 'bg-slate-50 border-gray-200', textClass: 'text-gray-400' };
+        if (isWeek) (longMode ? toggleLongShift : toggleConstraint)(columnKey, groupId);
+        else (longMode ? toggleDefaultLongShift : toggleDefault)(Number(columnKey), groupId);
     };
 
     // The hooks report the result (toast)
@@ -221,7 +232,26 @@ export default function ConstraintsScreen() {
                             השבוע מולא מהאילוצים הקבועים ועדיין לא נשמר. שמירה תקבע אותו לשבוע הזה.
                         </InlineAlert>
                     )}
-                    <Text className="text-xs text-slate-500 text-center mt-2">לחץ על תא כדי לשנות: פנוי ➔ לא יכול (X) ➔ מעדיף</Text>
+
+                    {/* What a tap marks */}
+                    <View className="flex-row justify-center gap-2 mt-3">
+                        {TAP_MODES.map(({ tapMode: option, label, activeClass }) => (
+                            <TouchableOpacity
+                                key={option}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: tapMode === option }}
+                                onPress={() => setTapMode(option)}
+                                className={`px-4 py-2 rounded-full border ${tapMode === option ? activeClass : 'bg-white border-slate-300'}`}
+                            >
+                                <Text className={tapMode === option ? 'font-bold text-white' : 'text-slate-600'}>{label}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                    <Text className="text-xs text-slate-500 text-center mt-2">
+                        {longMode
+                            ? 'לחץ על תא כדי לסמן או לבטל: יכול משמרת ארוכה (12 שעות). הסימון לא משנה את האילוץ בתא'
+                            : 'לחץ על תא כדי לשנות: פנוי ➔ לא יכול (X) ➔ מעדיף'}
+                    </Text>
                 </View>
 
                 {/* Pinned day names. Always rendered (empty on a load error) so it stays child 1 of the scroll.
@@ -277,17 +307,29 @@ export default function ConstraintsScreen() {
                                     {/* Shift Cells Row */}
                                     <View className="flex-row justify-between w-full">
                                         {columns.map((column, index) => {
-                                            const cellData = getCellDisplay(column.key, row.groupId);
+                                            const type = markAt(column.key, row.groupId)?.constraint_type;
+                                            const isLong = isLongAt(column.key, row.groupId);
+                                            const cellData = cellMark(type, isLong);
+                                            // "Cannot work" can't be marked as long
+                                            const isLocked = longMode && type === 'cannot_work';
                                             return (
                                                 <React.Fragment key={`${column.key}-${row.groupId}`}>
                                                     {/* Thin column separator */}
                                                     {index > 0 && <View className="w-px bg-slate-400" />}
                                                     <TouchableOpacity
                                                         onPress={() => toggleCell(column.key, row.groupId)}
-                                                        disabled={isOverlayLoading}
-                                                        className={`flex-1 h-11 mx-0.5 rounded-md border items-center justify-center ${cellData.bgClass}`}
+                                                        disabled={isOverlayLoading || isLocked}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={`${row.label}, ${column.title}: ${cellData.description}`}
+                                                        className={`flex-1 h-11 mx-0.5 rounded-md border overflow-hidden items-center justify-center ${cellData.bgClass} ${isLocked ? 'opacity-50' : ''}`}
                                                     >
-                                                        <Text numberOfLines={1} className={`${cellTextSize} ${cellData.textClass}`}>{cellData.label}</Text>
+                                                        {cellData.split && <DiagonalFill colors={cellData.split} />}
+                                                        <Text
+                                                            numberOfLines={cellData.split ? 2 : 1}
+                                                            className={`text-center ${cellTextSize} ${cellData.textClass}`}
+                                                        >
+                                                            {cellData.label}
+                                                        </Text>
                                                     </TouchableOpacity>
                                                 </React.Fragment>
                                             );

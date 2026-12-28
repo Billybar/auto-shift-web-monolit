@@ -2,7 +2,7 @@ import datetime
 
 import pytest
 
-from app.core.models import Assignment, ShiftDemand, WeeklyConstraint
+from app.core.models import Assignment, EmployeeDefaultLongShift, ShiftDemand, WeeklyConstraint, WeeklyLongShift
 from app.core.enums import ConstraintType, ErrorCode, WorkStreakScope
 from app.core.errors import AppError
 from app.services.weekly_schedule_service import (
@@ -219,6 +219,36 @@ def test_auto_assign_respects_the_defaults_of_an_unsubmitted_week(db_session):
     result = generate_weekly_schedule(db_session, location.id, week)
 
     assert [(a.employee_id, a.date) for a in result.draft_assignments] == [(free.id, week)]
+
+
+def test_long_shift_marks_do_not_reach_the_engine(db_session):
+    """Agreeing to a long shift is consent for the scheduler: the engine's inputs stay the same."""
+    today = datetime.date.today()
+    week = today + datetime.timedelta(days=7 - (today.weekday() + 1) % 7)
+    location = make_location(db_session)
+    general = default_position(location)
+    morning = make_shift(db_session, location)
+    saver = make_employee(db_session, location, [general], general)
+    on_defaults = make_employee(db_session, location, [general], general)
+    db_session.add(ShiftDemand(shift_definition_id=morning.id, day_of_week=0, position_id=general.id, required_employees=1))
+    db_session.add(WeeklyConstraint(
+        employee_id=saver.id, group_id=morning.constraint_group_id, date=week, constraint_type=ConstraintType.PREFER_TO,
+    ))
+    db_session.flush()
+
+    def engine_inputs():
+        inputs = _load_week_inputs(db_session, location.id, week)
+        return inputs.weekly_constraints, inputs.settings, inputs.states, inputs.demand, inputs.rules
+
+    before = engine_inputs()
+    db_session.add(WeeklyLongShift(employee_id=saver.id, group_id=morning.constraint_group_id, date=week))
+    db_session.add(EmployeeDefaultLongShift(
+        employee_id=on_defaults.id, group_id=morning.constraint_group_id, day_of_week=0,
+    ))
+    db_session.flush()
+
+    assert engine_inputs() == before
+    assert len(before[0]) == 1
 
 
 def _six_days_last_week_then_six_this_week(db, scope):

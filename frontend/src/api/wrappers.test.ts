@@ -104,8 +104,8 @@ const ROWS: [string, () => Promise<unknown>, Method, unknown[]][] = [
         ['/api/locations/5/yalam-export/preview', { start_of_week: WEEK }, { timeout: 60_000 }]],
     ['yalamExport.applyYalamExport', () => yalamExport.applyYalamExport(5, WEEK), 'post',
         ['/api/locations/5/yalam-export/apply', { start_of_week: WEEK }, { timeout: 180_000 }]],
-    ['constraints.saveDefaultConstraints', () => constraints.saveDefaultConstraints(7, []), 'put',
-        ['/api/constraints/defaults', { constraints: [] }, { params: { employee_id: 7 } }]],
+    ['constraints.saveDefaultConstraints', () => constraints.saveDefaultConstraints(7, { constraints: [], long_shifts: [] }), 'put',
+        ['/api/constraints/defaults', { constraints: [], long_shifts: [] }, { params: { employee_id: 7 } }]],
     ['constraints.getConstraintSubmissionStatus', () => constraints.getConstraintSubmissionStatus(5, WEEK), 'get',
         ['/api/constraints/submission-status', { params: { location_id: 5, week_start: WEEK } }]],
 

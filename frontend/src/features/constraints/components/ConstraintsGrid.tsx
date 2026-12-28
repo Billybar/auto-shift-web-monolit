@@ -1,6 +1,7 @@
 // src/features/constraints/components/ConstraintsGrid.tsx
 import type { ConstraintType } from '@/types';
 import type { BoardRow } from '@/features/constraints/hooks/boardRows';
+import { cellMark } from '@/features/constraints/hooks/cellMarks';
 import Spinner from '@/components/ui/Spinner';
 
 export interface GridColumn {
@@ -15,15 +16,12 @@ interface ConstraintsGridProps {
     isLoading: boolean;
     isLoadingShifts: boolean;
     getType: (columnKey: string, groupId: number) => ConstraintType | undefined;
+    // The employee can work the cell as a long (12-hour) shift
+    isLong: (columnKey: string, groupId: number) => boolean;
+    // A tap sets the long mark, not the constraint: cells are on/off, and "cannot work" ones are locked
+    longMode: boolean;
     onToggle: (columnKey: string, groupId: number) => void;
 }
-
-const CELL_DISPLAY: Record<ConstraintType | 'free', { label: string; classes: string }> = {
-    free: { label: 'פנוי', classes: 'bg-white text-slate-400 hover:bg-slate-100' },
-    cannot_work: { label: 'X לא יכול', classes: 'bg-red-100 text-red-700 border-red-300 font-bold' },
-    must_work: { label: 'V חייב', classes: 'bg-green-100 text-green-700 border-green-300 font-bold' },
-    prefer_to: { label: '♥ מעדיף', classes: 'bg-blue-100 text-blue-700 border-blue-300 font-bold' },
-};
 
 /**
  * The constraints board: one row per board row (group), one column per day. Used for a week
@@ -35,6 +33,8 @@ export default function ConstraintsGrid({
     isLoading,
     isLoadingShifts,
     getType,
+    isLong,
+    longMode,
     onToggle,
 }: ConstraintsGridProps) {
     const isOverlayLoading = isLoading || isLoadingShifts;
@@ -80,13 +80,17 @@ export default function ConstraintsGrid({
                                     <div className="text-xs text-slate-500 font-normal mt-0.5">{row.hours}</div>
                                 </td>
                                 {columns.map((column) => {
-                                    const cell = CELL_DISPLAY[getType(column.key, row.groupId) ?? 'free'];
+                                    const type = getType(column.key, row.groupId);
+                                    const long = isLong(column.key, row.groupId);
+                                    const cell = cellMark(type, long);
+                                    const isLocked = longMode && type === 'cannot_work';
                                     return (
                                         <td key={`${column.key}-${row.groupId}`} className="border border-slate-300 p-1 bg-slate-50">
                                             <button
                                                 onClick={() => onToggle(column.key, row.groupId)}
-                                                disabled={isOverlayLoading}
-                                                className={`w-full h-12 rounded flex items-center justify-center transition border border-transparent select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${cell.classes}`}
+                                                disabled={isOverlayLoading || isLocked}
+                                                aria-pressed={longMode ? long && !isLocked : undefined}
+                                                className={`w-full h-12 rounded flex items-center justify-center transition border border-transparent select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${cell.boardClasses}`}
                                             >
                                                 {cell.label}
                                             </button>

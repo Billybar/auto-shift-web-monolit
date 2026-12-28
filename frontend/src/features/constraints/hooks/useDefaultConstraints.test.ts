@@ -17,7 +17,7 @@ vi.mock('@/api/constraints', async (importOriginal) => ({
 }));
 
 const SUNDAY_MORNING: DefaultConstraint = { group_id: 1, day_of_week: 0, constraint_type: 'cannot_work' };
-const SERVER: DefaultConstraintsResponse = { employee_id: 7, constraints: [SUNDAY_MORNING] };
+const SERVER: DefaultConstraintsResponse = { employee_id: 7, constraints: [SUNDAY_MORNING], long_shifts: [] };
 
 const renderDefaults = async (employeeId: number | undefined, isManager = false) => {
     const { client, wrapper } = createQueryWrapper();
@@ -75,19 +75,51 @@ describe('useDefaultConstraints', () => {
         const invalidate = vi.spyOn(client, 'invalidateQueries');
         act(() => result.current.toggleDefault(2, 3));
         const draft = result.current.defaults;
-        const saved: DefaultConstraintsResponse = { employee_id: 7, constraints: draft };
+        const saved: DefaultConstraintsResponse = { employee_id: 7, constraints: draft, long_shifts: [] };
         vi.mocked(saveDefaultConstraints).mockResolvedValue(saved);
 
         let ok: boolean | undefined;
         await act(async () => { ok = await result.current.saveDefaults(); });
 
         expect(ok).toBe(true);
-        expect(saveDefaultConstraints).toHaveBeenCalledWith(7, draft);
+        expect(saveDefaultConstraints).toHaveBeenCalledWith(7, { constraints: draft, long_shifts: [] });
         expect(client.getQueryData(defaultConstraintsQuery(7).queryKey)).toEqual(saved);
         expect(invalidate).toHaveBeenCalledWith({ queryKey: constraintBoardKey(7) });
         expect(invalidate).toHaveBeenCalledWith({ queryKey: employeeConstraintsKey(7) });
         expect(notify.success).toHaveBeenCalledWith('האילוצים הקבועים נשמרו', 'כל שבוע שעוד לא נשמר יתחיל מהם');
         expect(result.current.defaults).toEqual(draft);
+    });
+
+    it('turns a long-shift mark on and off beside the constraint', async () => {
+        const { result } = await renderDefaults(7);
+        act(() => result.current.toggleDefault(0, 1)); // cannot_work -> prefer_to
+
+        act(() => result.current.toggleDefaultLongShift(0, 1));
+        act(() => result.current.toggleDefaultLongShift(2, 3));
+        expect(result.current.longShifts).toEqual([{ group_id: 1, day_of_week: 0 }, { group_id: 3, day_of_week: 2 }]);
+        expect(result.current.defaults).toEqual([{ ...SUNDAY_MORNING, constraint_type: 'prefer_to' }]);
+
+        act(() => result.current.toggleDefaultLongShift(2, 3));
+        expect(result.current.longShifts).toEqual([{ group_id: 1, day_of_week: 0 }]);
+    });
+
+    it('saves the long-shift marks without those on a "cannot work" cell', async () => {
+        const longShifts = [{ group_id: 3, day_of_week: 2 }, { group_id: 3, day_of_week: 4 }];
+        vi.mocked(getDefaultConstraints).mockResolvedValue({ ...SERVER, long_shifts: longShifts });
+        vi.mocked(saveDefaultConstraints).mockResolvedValue({ ...SERVER, long_shifts: [longShifts[1]] });
+        const { result } = await renderDefaults(7);
+        // A "cannot work" cell can't be marked
+        act(() => result.current.toggleDefaultLongShift(0, 1));
+        expect(result.current.longShifts).toEqual(longShifts);
+        act(() => result.current.toggleDefault(2, 3));
+
+        await act(async () => { await result.current.saveDefaults(); });
+
+        expect(saveDefaultConstraints).toHaveBeenCalledWith(7, {
+            constraints: [SUNDAY_MORNING, { group_id: 3, day_of_week: 2, constraint_type: 'cannot_work' }],
+            long_shifts: [longShifts[1]],
+        });
+        await waitFor(() => expect(result.current.longShifts).toEqual([longShifts[1]]));
     });
 
     it('keeps the edits and reports a failed save', async () => {
@@ -112,8 +144,10 @@ describe('useDefaultConstraints', () => {
         await waitFor(() => expect(result.current.loadError).not.toBeNull());
 
         act(() => result.current.toggleDefault(2, 3));
+        act(() => result.current.toggleDefaultLongShift(2, 3));
 
         expect(result.current.defaults).toEqual([]);
+        expect(result.current.longShifts).toEqual([]);
         await act(async () => expect(await result.current.saveDefaults()).toBe(false));
         expect(saveDefaultConstraints).not.toHaveBeenCalled();
     });

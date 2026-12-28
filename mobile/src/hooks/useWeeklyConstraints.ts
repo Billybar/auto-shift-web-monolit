@@ -5,8 +5,8 @@ import { logError, toAppError } from '../../api/errors';
 import type { AppError } from '../../api/errors';
 import { notify } from '../lib/notify';
 import { addDays, upcomingSunday } from '../lib/dates';
-import type { WeeklyConstraintCreate } from '../types';
-import { toggleInList } from '../lib/tapCycle';
+import type { LongShiftMark, WeeklyConstraintCreate } from '../types';
+import { toggleInList, toggleLongInList, withoutBlocked } from '../lib/tapCycle';
 
 interface UseWeeklyConstraintsProps {
     employeeId: number | undefined;
@@ -16,6 +16,8 @@ interface UseWeeklyConstraintsProps {
 export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstraintsProps) => {
     // --- State Management ---
     const [constraintsList, setConstraintsList] = useState<WeeklyConstraintCreate[]>([]);
+    // The cells the employee can work as a long (12-hour) shift
+    const [longShifts, setLongShifts] = useState<LongShiftMark[]>([]);
     const [note, setNoteState] = useState<string | null>(null);
     // True when the week isn't saved yet and shows the employee's default constraints
     const [usesDefaults, setUsesDefaults] = useState<boolean>(false);
@@ -46,6 +48,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstra
             setLoadError(null);
             // Clear the previous week's data while fetching, so it can never be saved into this week
             setConstraintsList([]);
+            setLongShifts([]);
             setNoteState(null);
             setUsesDefaults(false);
             setIsDirty(false);
@@ -69,6 +72,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstra
                     });
                 });
                 setConstraintsList(mapped);
+                setLongShifts(responseData.long_shifts);
                 setNoteState(responseData.note || null);
                 setUsesDefaults(responseData.uses_defaults);
             } catch (err) {
@@ -105,6 +109,21 @@ export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstra
         ));
     }, [employeeId, isManager]);
 
+    /**
+     * Turns the cell's "can work a long shift" mark on or off; its constraint stays. Not on a "cannot work"
+     * cell. A cell that turns "cannot work" keeps the mark until the save, so tapping through it to
+     * another mark doesn't lose it.
+     */
+    const toggleLongShift = useCallback((date: string, groupId: number) => {
+        setIsDirty(true);
+        setLongShifts(prev => toggleLongInList(
+            prev,
+            constraintsList,
+            (mark: { date: string; group_id: number }) => mark.date === date && mark.group_id === groupId,
+            { group_id: groupId, date }
+        ));
+    }, [constraintsList]);
+
     const setNote = useCallback((value: string | null) => {
         setIsDirty(true);
         setNoteState(value);
@@ -119,8 +138,13 @@ export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstra
         if (!employeeId || loadError || isLoading) return false;
         try {
             setIsSubmitting(true);
-            const payload = { constraints: constraintsList, note: note };
+            const savedLongShifts = withoutBlocked(
+                longShifts, constraintsList, (a, b) => a.date === b.date && a.group_id === b.group_id
+            );
+            const payload = { constraints: constraintsList, note: note, long_shifts: savedLongShifts };
             await syncEmployeeConstraints(employeeId, syncStartDate, syncEndDate, payload);
+            // Drop the marks that weren't saved, unless the user changed them meanwhile
+            setLongShifts(current => (current === longShifts ? savedLongShifts : current));
             // The week is saved now: it keeps these marks even when the defaults change
             setUsesDefaults(false);
             setIsDirty(false);
@@ -137,6 +161,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstra
     return {
         // State
         constraintsList,
+        longShifts,
         note,
         usesDefaults,
         isDirty,
@@ -150,6 +175,7 @@ export const useWeeklyConstraints = ({ employeeId, isManager }: UseWeeklyConstra
         setNote,
         setSyncStartDate,
         toggleConstraint,
+        toggleLongShift,
         saveConstraints,
         reload
     };

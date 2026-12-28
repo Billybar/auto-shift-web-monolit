@@ -119,6 +119,23 @@ def test_manager_has_own_constraints(client, demo_on):
     assert response.json()["constraints"]
 
 
+def test_seeded_boards_show_long_shifts(client, demo_on):
+    """Both demo views have a "can work a long shift" mark on a preferred cell and one on a free cell."""
+    manager_token = _start(client)
+    switched = client.post("/api/demo/switch", json={"role": "employee"}, headers=_auth(manager_token))
+    week_start = _upcoming_sunday(date.today())
+
+    for token in (manager_token, switched.json()["access_token"]):
+        week = client.get("/api/constraints/", headers=_auth(token), params={
+            "employee_id": _me(client, token)["employee_id"],
+            "start_date": week_start.isoformat(),
+            "end_date": (week_start + timedelta(days=6)).isoformat(),
+        }).json()
+        types = {(c["group_id"], c["date"]): c["constraint_type"] for c in week["constraints"]}
+        assert [types.get((m["group_id"], m["date"])) for m in week["long_shifts"]].count("prefer_to") == 1
+        assert len(week["long_shifts"]) == 2
+
+
 def _save_own_week_as_loaded(client, token: str) -> tuple:
     """Loads the user's own board for the opening week and saves it back unchanged, like the web board."""
     me = _me(client, token)

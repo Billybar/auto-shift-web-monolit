@@ -4,9 +4,11 @@ import pytest
 from sqlalchemy import select
 from app.api.dependencies import get_current_user, get_current_admin_user, get_current_scheduler_user
 from app.core.models import (
-    User, Location, Organization, Client, ConstraintGroup, Employee, ShiftDefinition, WeeklyConstraint, WeeklyNote,
+    User, Location, Organization, Client, ConstraintGroup, Employee, EmployeeDefaultLongShift, ShiftDefinition,
+    WeeklyConstraint, WeeklyLongShift, WeeklyNote,
 )
-from app.services import default_constraints_service
+from app.core.enums import ConstraintSource
+from app.services import constraints_import_service, default_constraints_service
 from app.services.constraint_group_service import create_group_for
 from main import app
 from tests.factories import admin_user, login_as, make_employee, make_location, make_shift, scheduler_user
@@ -629,6 +631,7 @@ def test_defaults_round_trip_and_replace(client, db_session):
     assert read.json() == {
         "employee_id": employee.id,
         "constraints": [_default(evening.constraint_group_id, 5, "cannot_work")],
+        "long_shifts": [],
     }
 
 
@@ -700,7 +703,7 @@ def test_unsubmitted_week_shows_the_defaults_until_saved(client, db_session):
         (monday, None, reception.constraint_group_id),
     }
     assert saved.status_code == 200
-    assert after == {"constraints": [], "note": None, "uses_defaults": False}
+    assert after == {"constraints": [], "note": None, "uses_defaults": False, "long_shifts": []}
     assert _stored(db_session) == set()
 
 
@@ -732,7 +735,7 @@ def test_a_past_week_never_uses_the_defaults(client, db_session):
     read = client.get("/api/constraints/", params=_week_params(employee.id, WEEK)).json()
     app.dependency_overrides.clear()
 
-    assert read == {"constraints": [], "note": None, "uses_defaults": False}
+    assert read == {"constraints": [], "note": None, "uses_defaults": False, "long_shifts": []}
 
 
 def test_saving_a_note_submits_the_week_and_keeps_the_note(client, db_session):
@@ -747,7 +750,7 @@ def test_saving_a_note_submits_the_week_and_keeps_the_note(client, db_session):
     read = client.get("/api/constraints/", params=_week_params(employee.id, week)).json()
     app.dependency_overrides.clear()
 
-    assert read == {"constraints": [], "note": "חופש", "uses_defaults": False}
+    assert read == {"constraints": [], "note": "חופש", "uses_defaults": False, "long_shifts": []}
 
 
 # --- Submission status (who still shows their defaults) ---
@@ -897,3 +900,231 @@ def test_admin_gets_404_for_a_missing_location(client, db_session):
 
     assert submission.status_code == 404
     assert (imported.status_code, imported.json()["detail"]) == (404, "Location not found or access denied")
+
+
+# --- Long-shift marks (consent to a 12-hour shift, beside the constraints) ---
+
+
+def _long(shift, on_date):
+    return {"group_id": shift.constraint_group_id, "date": str(on_date)}
+
+
+def _default_long(shift, day_of_week):
+    return {"group_id": shift.constraint_group_id, "day_of_week": day_of_week}
+
+
+def _save_week(client, employee_id, week, constraints=(), **body):
+    """Saves the week; long_shifts is sent only when it is passed."""
+    return client.post(
+        "/api/constraints/sync", params=_week_params(employee_id, week), json={"constraints": list(constraints), **body},
+    )
+
+
+def _save_defaults(client, employee_id, constraints=(), **body):
+    return client.put(
+        "/api/constraints/defaults", params={"employee_id": employee_id}, json={"constraints": list(constraints), **body},
+    )
+
+
+def _read_week(client, employee_id, week):
+    return client.get("/api/constraints/", params=_week_params(employee_id, week)).json()
+
+
+def _stored_long(db_session):
+    db_session.expire_all()
+    rows = db_session.execute(select(WeeklyLongShift)).scalars().all()
+    return {(r.employee_id, r.group_id, r.date) for r in rows}
+
+
+def _add_default_long(db_session, employee, shift, day_of_week):
+    db_session.add(EmployeeDefaultLongShift(
+        employee_id=employee.id, group_id=shift.constraint_group_id, day_of_week=day_of_week,
+    ))
+    db_session.commit()
+
+
+def test_long_shifts_round_trip_on_every_row_and_combine_with_prefer(client, db_session):
+    """The employee marks their own board; an evening row works too, and duplicates collapse."""
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    week = _future_week()
+    login_as(app, _as_employee(employee))
+
+    saved = _save_week(
+        client, employee.id, week,
+        [_item(employee.id, week, "prefer_to", group_id=reception.constraint_group_id)],
+        long_shifts=[_long(reception, week), _long(reception, week), _long(evening, week)],
+    )
+    read = _read_week(client, employee.id, week)
+    app.dependency_overrides.clear()
+
+    assert saved.status_code == 200, saved.text
+    # One item per row, though the morning row holds two shifts
+    assert sorted(read["long_shifts"], key=lambda m: m["group_id"]) == sorted(
+        [_long(reception, week), _long(evening, week)], key=lambda m: m["group_id"]
+    )
+    assert {c["constraint_type"] for c in read["constraints"]} == {"prefer_to"}
+
+
+def test_a_long_shift_on_a_cannot_work_cell_is_dropped(client, db_session):
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    week = _future_week()
+    login_as(app, admin_user())
+
+    blocked = [_item(employee.id, week, group_id=reception.constraint_group_id)]
+    saved = _save_week(client, employee.id, week, blocked, long_shifts=[_long(reception, week)])
+    default = _save_defaults(
+        client, employee.id, [_default(evening.constraint_group_id, 2)], long_shifts=[_default_long(evening, 2)],
+    )
+    app.dependency_overrides.clear()
+
+    assert saved.status_code == 200
+    assert _stored_long(db_session) == set()
+    assert default.json()["long_shifts"] == []
+
+
+def test_leaving_long_shifts_out_keeps_them_and_an_empty_list_clears_them(client, db_session):
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    week = _future_week()
+    login_as(app, admin_user())
+    mark = [_long(evening, week)]
+    default_mark = [_default_long(evening, 3)]
+
+    _save_week(client, employee.id, week, long_shifts=mark)
+    _save_week(client, employee.id, week)
+    kept = _read_week(client, employee.id, week)["long_shifts"]
+    _save_week(client, employee.id, week, long_shifts=[])
+    cleared = _read_week(client, employee.id, week)["long_shifts"]
+
+    _save_defaults(client, employee.id, long_shifts=default_mark)
+    kept_default = _save_defaults(client, employee.id).json()["long_shifts"]
+    cleared_default = _save_defaults(client, employee.id, long_shifts=[]).json()["long_shifts"]
+    app.dependency_overrides.clear()
+
+    assert (kept, cleared) == (mark, [])
+    assert (kept_default, cleared_default) == (default_mark, [])
+
+
+def test_long_shift_refusals_write_nothing(client, db_session):
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    elsewhere = make_shift(db_session, make_location(db_session, "Elsewhere"))
+    db_session.commit()
+    week = _future_week()
+    login_as(app, _as_employee(employee))
+
+    foreign = _save_week(client, employee.id, week, long_shifts=[_long(elsewhere, week)])
+    late = _save_week(client, employee.id, week, long_shifts=[_long(evening, week + datetime.timedelta(days=7))])
+    foreign_default = _save_defaults(client, employee.id, long_shifts=[_default_long(elsewhere, 0)])
+    bad_day = _save_defaults(client, employee.id, long_shifts=[_default_long(evening, 7)])
+    app.dependency_overrides.clear()
+
+    assert (foreign.status_code, late.status_code, foreign_default.status_code) == (400, 400, 400)
+    assert bad_day.status_code == 422
+    assert _stored_long(db_session) == set()
+
+
+def test_long_shifts_of_an_employee_out_of_scope_are_not_found(client, db_session):
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    elsewhere = make_location(db_session, "Elsewhere")
+    db_session.commit()
+    week = _future_week()
+    login_as(app, scheduler_user([elsewhere]))
+
+    weekly = _save_week(client, employee.id, week, long_shifts=[_long(evening, week)])
+    default = _save_defaults(client, employee.id, long_shifts=[_default_long(evening, 0)])
+    app.dependency_overrides.clear()
+
+    assert (weekly.status_code, default.status_code) == (404, 404)
+    assert _stored_long(db_session) == set()
+
+
+def test_default_long_shifts_fill_an_unsubmitted_week(client, db_session):
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    week = _future_week()
+    login_as(app, _as_employee(employee))
+
+    _save_defaults(client, employee.id, long_shifts=[_default_long(evening, 1)])
+    unsaved = _read_week(client, employee.id, week)
+    past = _read_week(client, employee.id, WEEK)
+    _save_week(client, employee.id, week, long_shifts=[])
+    saved = _read_week(client, employee.id, week)
+    app.dependency_overrides.clear()
+
+    assert unsaved["uses_defaults"] is True
+    assert unsaved["long_shifts"] == [_long(evening, week + datetime.timedelta(days=1))]
+    assert past["long_shifts"] == []
+    assert saved["long_shifts"] == []
+
+
+def test_saving_a_default_week_without_long_shifts_keeps_the_default_ones(client, db_session):
+    """An older client doesn't send long_shifts: its first save of the week must not lose them."""
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    week = _future_week()
+    _add_default_long(db_session, employee, evening, 1)
+    login_as(app, _as_employee(employee))
+
+    _save_week(client, employee.id, week)
+    read = _read_week(client, employee.id, week)
+    app.dependency_overrides.clear()
+
+    assert read["uses_defaults"] is False
+    assert read["long_shifts"] == [_long(evening, week + datetime.timedelta(days=1))]
+
+
+def test_publishing_freezes_the_default_long_shifts(client, db_session):
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    week = _future_week()
+    _add_default_long(db_session, employee, evening, 1)
+    login_as(app, admin_user())
+
+    default_constraints_service.freeze_week(db_session, location.id, week)
+    db_session.commit()
+    _save_defaults(client, employee.id, long_shifts=[_default_long(reception, 4)])
+    read = _read_week(client, employee.id, week)
+    app.dependency_overrides.clear()
+
+    assert read["long_shifts"] == [_long(evening, week + datetime.timedelta(days=1))]
+
+
+def test_an_import_keeps_saved_and_default_long_shifts(client, db_session):
+    """The external systems know nothing about long shifts. A cell the import blocks shows none."""
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    on_defaults = make_employee(db_session, location)
+    employee.yalam_id, on_defaults.yalam_id = "1", "2"
+    week = _future_week()
+    monday = week + datetime.timedelta(days=1)
+    db_session.add(WeeklyLongShift(employee_id=employee.id, group_id=evening.constraint_group_id, date=week))
+    db_session.add(WeeklyNote(employee_id=employee.id, week_start_date=week, submitted_at=datetime.datetime.now()))
+    _add_default_long(db_session, on_defaults, evening, 1)
+    _add_default_long(db_session, on_defaults, reception, 1)
+
+    constraints_import_service.import_parsed_constraints(
+        # Employee 2 can't work Monday morning
+        db_session, ConstraintSource.YALAM, {"1": [(3, 0)], "2": [(1, 0)]}, None, week, location.id,
+    )
+    db_session.commit()
+    login_as(app, admin_user())
+    saved = _read_week(client, employee.id, week)
+    was_default = _read_week(client, on_defaults.id, week)
+    app.dependency_overrides.clear()
+
+    assert saved["long_shifts"] == [_long(evening, week)]
+    assert was_default["uses_defaults"] is False
+    assert was_default["long_shifts"] == [_long(evening, monday)]
+
+
+def test_long_shifts_of_a_row_no_longer_on_the_board_are_hidden(client, db_session):
+    """Sending one back in the next save would be refused, so the board never gets it."""
+    location, reception, guard, evening, employee = _twin_mornings(db_session)
+    old_group = ConstraintGroup(location_id=location.id)
+    db_session.add(old_group)
+    db_session.flush()
+    week = _future_week()
+    db_session.add(WeeklyLongShift(employee_id=employee.id, group_id=old_group.id, date=week))
+    db_session.add(WeeklyNote(employee_id=employee.id, week_start_date=week, submitted_at=datetime.datetime.now()))
+    db_session.commit()
+    login_as(app, admin_user())
+
+    read = _read_week(client, employee.id, week)
+    app.dependency_overrides.clear()
+
+    assert read["long_shifts"] == []

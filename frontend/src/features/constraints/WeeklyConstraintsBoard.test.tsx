@@ -44,6 +44,7 @@ const WEEK: WeeklyDataResponse = {
     constraints: [{ id: 1, employee_id: 7, group_id: 1, shift_id: 1, date: SUNDAY, constraint_type: 'cannot_work' }],
     note: null,
     uses_defaults: false,
+    long_shifts: [],
 };
 
 const renderBoard = (props: Partial<WeeklyConstraintsBoardProps> = {}, options: ProviderOptions = {}) => {
@@ -67,8 +68,8 @@ describe('WeeklyConstraintsBoard', () => {
     beforeEach(() => {
         vi.mocked(getEmployeeConstraints).mockResolvedValue(WEEK);
         vi.mocked(syncEmployeeConstraints).mockResolvedValue({ detail: 'ok', saved_constraints_count: 1 });
-        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 7, constraints: [] });
-        vi.mocked(saveDefaultConstraints).mockImplementation(async (employeeId, constraints) => ({ employee_id: employeeId, constraints }));
+        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 7, constraints: [], long_shifts: [] });
+        vi.mocked(saveDefaultConstraints).mockImplementation(async (employeeId, { constraints, long_shifts = [] }) => ({ employee_id: employeeId, constraints, long_shifts }));
         vi.mocked(getShiftDefinitions).mockResolvedValue(SHIFTS);
         vi.mocked(getConstraintGroups).mockResolvedValue(GROUPS);
     });
@@ -130,8 +131,64 @@ describe('WeeklyConstraintsBoard', () => {
                 { employee_id: 7, group_id: 2, date: MONDAY, constraint_type: 'cannot_work' },
             ],
             note: 'חופש ביום שלישי',
+            long_shifts: [],
         });
         expect(onSaveSuccess).toHaveBeenCalledOnce();
+    });
+
+    it('marks long shifts in their own mode, beside the constraint', async () => {
+        const { user } = renderBoard();
+        const monday = await cell('ערב', 1);
+        await waitFor(() => expect(monday).toBeEnabled());
+        // free -> cannot work -> prefer
+        await user.click(monday);
+        await user.click(monday);
+        expect(monday).not.toHaveAttribute('aria-pressed');
+
+        await user.click(screen.getByRole('button', { name: 'משמרת ארוכה' }));
+        expect(screen.getByRole('button', { name: 'משמרת ארוכה' })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText(/^לחץ על תא כדי לסמן או לבטל: יכול משמרת ארוכה/)).toBeInTheDocument();
+        await user.click(monday);
+        expect(monday).toHaveTextContent('♥ + ארוכה');
+        expect(monday).toHaveAttribute('aria-pressed', 'true');
+
+        // Every row has the option, and a second tap takes the mark off
+        const tuesday = await cell('בוקר', 2);
+        await user.click(tuesday);
+        expect(tuesday).toHaveTextContent('ארוכה');
+        await user.click(tuesday);
+        expect(tuesday).toHaveTextContent('פנוי');
+        // A "cannot work" cell can't be long
+        expect(await cell('בוקר', 0)).toBeDisabled();
+
+        await user.click(saveButton());
+        await waitFor(() => expect(syncEmployeeConstraints).toHaveBeenCalledWith(7, SUNDAY, SATURDAY, expect.objectContaining({
+            long_shifts: [{ group_id: 2, date: MONDAY }],
+        })));
+
+        // Back to the constraints: a tap moves the cell on, and the "cannot work" cell opens again
+        await user.click(screen.getByRole('button', { name: 'אילוצים' }));
+        expect(await cell('בוקר', 0)).toBeEnabled();
+        await user.click(monday);
+        expect(monday).toHaveTextContent('ארוכה');
+        expect(monday).not.toHaveTextContent('♥');
+    });
+
+    it('marks long shifts of the default week', async () => {
+        const { user } = renderBoard();
+        await cell('בוקר', 0);
+        await user.click(screen.getByRole('tab', { name: 'אילוצים קבועים' }));
+        await user.click(screen.getByRole('button', { name: 'משמרת ארוכה' }));
+
+        const tuesday = await cell('ערב', 2);
+        await waitFor(() => expect(tuesday).toBeEnabled());
+        await user.click(tuesday);
+        expect(tuesday).toHaveTextContent('ארוכה');
+        await user.click(saveButton('שמור אילוצים קבועים'));
+
+        await waitFor(() => expect(saveDefaultConstraints).toHaveBeenCalledWith(7, {
+            constraints: [], long_shifts: [{ group_id: 2, day_of_week: 2 }],
+        }));
     });
 
     it('says when the week shows the default constraints', async () => {
@@ -158,7 +215,10 @@ describe('WeeklyConstraintsBoard', () => {
         await user.click(saveButton('שמור אילוצים קבועים'));
 
         await waitFor(() => expect(onDefaultsSaveSuccess).toHaveBeenCalledOnce());
-        expect(saveDefaultConstraints).toHaveBeenCalledWith(7, [{ group_id: 1, day_of_week: 2, constraint_type: 'cannot_work' }]);
+        expect(saveDefaultConstraints).toHaveBeenCalledWith(7, {
+            constraints: [{ group_id: 1, day_of_week: 2, constraint_type: 'cannot_work' }],
+            long_shifts: [],
+        });
         expect(onSaveSuccess).not.toHaveBeenCalled();
 
         // Back on the week, its marks are still there

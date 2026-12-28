@@ -219,9 +219,18 @@ export interface WeeklyConstraintCreate {
     constraint_type: ConstraintType
 }
 
+// The employee agreed to work this board row as a long, 12-hour shift on this date. It stands beside
+// the cell's constraint, if any, and auto-assign ignores it.
+export interface LongShiftMark {
+    group_id: number;
+    date: string; // "YYYY-MM-DD"
+}
+
 export interface SyncConstraintsPayload {
     constraints: WeeklyConstraintCreate[];
     note?: string | null;
+    // The week's long-shift marks (replaced as a whole); left out, they stay as they are
+    long_shifts?: LongShiftMark[];
 }
 
 export interface WeeklyDataResponse {
@@ -229,6 +238,8 @@ export interface WeeklyDataResponse {
     note?: string | null;
     // True when the week isn't saved yet and shows the employee's default constraints
     uses_defaults: boolean;
+    // One item per board row and date (constraints come once per shift of the row)
+    long_shifts: LongShiftMark[];
 }
 
 // One mark of the employee's default week ("אילוצים קבועים"): a board row on a day of the week
@@ -238,9 +249,22 @@ export interface DefaultConstraint {
     constraint_type: ConstraintType;
 }
 
+// A long-shift mark of the default week
+export interface DefaultLongShiftMark {
+    group_id: number;
+    day_of_week: number; // 0 = Sunday ... 6 = Saturday
+}
+
+export interface DefaultConstraintsPayload {
+    constraints: DefaultConstraint[];
+    // Left out, the default long-shift marks stay as they are
+    long_shifts?: DefaultLongShiftMark[];
+}
+
 export interface DefaultConstraintsResponse {
     employee_id: number;
     constraints: DefaultConstraint[];
+    long_shifts: DefaultLongShiftMark[];
 }
 
 export interface SyncConstraintsResponse {

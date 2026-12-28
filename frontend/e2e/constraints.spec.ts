@@ -35,6 +35,37 @@ test.describe("the employee's constraints", () => {
         await expect(page.getByLabel('הערות לשבוע זה:')).toHaveValue('יש לי מבחן ביום רביעי');
     });
 
+    test('a preferred shift can also be marked as a long one, and both marks are saved', async ({ managerPage: page }) => {
+        // Three free cells: the first will be preferred and long, the second only long, the third can't work
+        const labels = await gridCells(page).allTextContents();
+        const free = labels.flatMap((label, index) => (label === 'פנוי' ? [index] : []));
+        expect(free.length).toBeGreaterThanOrEqual(3);
+        const [both, onlyLong, blocked] = free.map((index) => gridCells(page).nth(index));
+        const longMode = page.getByRole('button', { name: 'משמרת ארוכה', exact: true });
+
+        await both.click();
+        await both.click();
+        await expect(both).toHaveText('♥ מעדיף');
+        await blocked.click();
+
+        await longMode.click();
+        await both.click();
+        await onlyLong.click();
+        await expect(both).toHaveText('♥ + ארוכה');
+        await expect(onlyLong).toHaveText('ארוכה');
+        await expect(blocked).toBeDisabled();
+
+        await page.getByRole('button', { name: 'שמור אילוצים' }).click();
+        await expect(toast(page, 'האילוצים נשמרו')).toBeVisible();
+
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'שמור אילוצים' })).toBeEnabled({ timeout: 30_000 });
+        await expect(both).toHaveText('♥ + ארוכה');
+        await expect(onlyLong).toHaveText('ארוכה');
+        // The board opens on the constraints again
+        await expect(longMode).toHaveAttribute('aria-pressed', 'false');
+    });
+
     test('the fixed constraints tab shows the seeded default week', async ({ managerPage: page }) => {
         await page.getByRole('tab', { name: 'אילוצים קבועים' }).click();
         await expect(page.getByRole('button', { name: 'שמור אילוצים קבועים' })).toBeEnabled();

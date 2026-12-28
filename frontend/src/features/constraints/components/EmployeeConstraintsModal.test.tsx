@@ -47,10 +47,10 @@ const readySaveButton = async (name: string) => {
 
 describe('EmployeeConstraintsModal', () => {
     beforeEach(() => {
-        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
+        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false, long_shifts: [] });
         vi.mocked(syncEmployeeConstraints).mockResolvedValue({ detail: 'ok', saved_constraints_count: 0 });
-        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 7, constraints: [] });
-        vi.mocked(saveDefaultConstraints).mockResolvedValue({ employee_id: 7, constraints: [] });
+        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 7, constraints: [], long_shifts: [] });
+        vi.mocked(saveDefaultConstraints).mockResolvedValue({ employee_id: 7, constraints: [], long_shifts: [] });
         vi.mocked(getShiftDefinitions).mockResolvedValue([testShift(1)]);
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(1)]);
     });

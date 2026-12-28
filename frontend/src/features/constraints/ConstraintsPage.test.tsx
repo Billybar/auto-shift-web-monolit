@@ -35,8 +35,8 @@ const IMPORT = 'ייבוא אילוצים ממערכת חיצונית';
 
 describe('ConstraintsPage', () => {
     beforeEach(() => {
-        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false });
-        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 1, constraints: [] });
+        vi.mocked(getEmployeeConstraints).mockResolvedValue({ constraints: [], note: null, uses_defaults: false, long_shifts: [] });
+        vi.mocked(getDefaultConstraints).mockResolvedValue({ employee_id: 1, constraints: [], long_shifts: [] });
         vi.mocked(getShiftDefinitions).mockResolvedValue([testShift(1)]);
         vi.mocked(getConstraintGroups).mockResolvedValue([testConstraintGroup(1)]);
         vi.mocked(getDemoStatus).mockResolvedValue({ enabled: false, sandbox_ttl_hours: 0 });

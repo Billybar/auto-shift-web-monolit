@@ -5,7 +5,8 @@ import { HoverCard } from 'radix-ui';
 import { employeeConstraintsQuery } from '@/api/queries';
 import IconButton from '@/components/ui/IconButton';
 import { toCssColor } from '@/lib/color';
-import type { Assignment, Employee, Position, ShiftDefinition, WeeklyConstraint } from '@/types';
+import type { Assignment, Employee, LongShiftMark, Position, ShiftDefinition, WeeklyConstraint } from '@/types';
+import { cellMark } from '@/features/constraints/hooks/cellMarks';
 import PositionBadge from '@/features/positions/PositionBadge';
 import { positionRank } from '@/features/positions/positionRank';
 import type { DragPayload } from './hooks/scheduleEdits';
@@ -33,6 +34,7 @@ interface EmployeeSidebarRowProps {
 }
 
 const NO_CONSTRAINTS: WeeklyConstraint[] = [];
+const NO_LONG_SHIFTS: LongShiftMark[] = [];
 
 const PENDING_CONSTRAINTS_LABEL ='לא הוגשו אילוצים לשבוע זה';
 const EDIT_CONSTRAINTS_LABEL = 'לחיצה לעריכת אילוצים';
@@ -61,6 +63,8 @@ export default function SidebarEmployeeRow({
         staleTime: 60_000,
     });
     const constraints = data?.constraints ?? NO_CONSTRAINTS;
+    // Where the employee agreed to a 12-hour shift: one mark per constraints-board row and date
+    const longShifts = data?.long_shifts ?? NO_LONG_SHIFTS;
     const note = data?.note || null;
 
     // Calculate how many shifts this employee has directly from the current un-saved state
@@ -191,22 +195,17 @@ export default function SidebarEmployeeRow({
                                                 return constraintDate === date && Number(c.shift_id) === Number(shift.id);
                                             });
                                             
-                                            // 2. Determine background color dynamically based on constraint type
-                                            let bgColorClass = 'bg-white';
-                                            if (currentConstraint) {
-                                                if (currentConstraint.constraint_type === 'cannot_work') {
-                                                    bgColorClass = 'bg-red-200';
-                                                } else if (currentConstraint.constraint_type === 'must_work') {
-                                                    bgColorClass = 'bg-green-200';
-                                                } else if (currentConstraint.constraint_type === 'prefer_to') {
-                                                    bgColorClass = 'bg-blue-200';
-                                                }
-                                            }
-                                            
+                                            // 2. The same colors as the constraints board, split on the diagonal for two marks
+                                            const isLong = longShifts.some(
+                                                m => m.date === date && m.group_id === shift.constraint_group_id
+                                            );
+                                            const mark = cellMark(currentConstraint?.constraint_type, isLong);
+
                                             return (
                                                 <td 
                                                     key={`cell-${date}-${shift.id}`} 
-                                                    className={`border border-slate-200 p-1 text-[10px] h-6 transition-colors ${bgColorClass} ${dividerClass}`}
+                                                    title={currentConstraint || isLong ? mark.description : undefined}
+                                                    className={`border border-slate-200 p-1 text-[10px] h-6 transition-colors ${mark.cardClasses} ${dividerClass}`}
                                                 >
                                                     {isAssigned && <Check size={12} strokeWidth={3} className="mx-auto text-slate-800" />}
                                                 </td>
@@ -218,6 +217,13 @@ export default function SidebarEmployeeRow({
                             </tbody>
                         </table>
                         </div>
+
+                        {longShifts.length > 0 && (
+                            <div className="shrink-0 mt-2 flex items-center gap-1.5 text-[11px] text-slate-600">
+                                <span aria-hidden="true" className="h-3 w-3 rounded-sm bg-violet-400" />
+                                יכול משמרת ארוכה (12 שעות)
+                            </div>
+                        )}
 
                         {/* Display the weekly note if it exists */}
                         {note && (
