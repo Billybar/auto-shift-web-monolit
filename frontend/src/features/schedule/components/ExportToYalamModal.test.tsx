@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getYalamUnits } from '@/api/externalAccounts';
+import { getYalamUnits, sendYalamCode, verifyYalamCode } from '@/api/externalAccounts';
 import { setLocationYalamUnit } from '@/api/locations';
 import {
     applyYalamExport, getYalamPostLinks, getYalamPosts, previewYalamExport, saveYalamPostLinks,
@@ -448,6 +448,69 @@ describe('ExportToYalamModal', () => {
             await user.click(screen.getByRole('button', { name: 'נסה שוב' }));
 
             expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
+        });
+    });
+
+    describe('when Yalam ended the session', () => {
+        const CODE_REQUIRED = apiError(409, 'external_code_required');
+
+        beforeEach(() => {
+            vi.mocked(sendYalamCode).mockResolvedValue({ account: null, code_sent_to: '***4567' });
+            vi.mocked(verifyYalamCode).mockResolvedValue({ source: 'yalam', username: 'sched1', last_synced_at: null });
+        });
+
+        const signInAgain = async (user: ReturnType<typeof renderModal>['user']) => {
+            await user.click(await screen.findByRole('button', { name: 'שלח קוד ב-SMS' }));
+            await user.type(await screen.findByLabelText('הקוד מה-SMS'), '482913{Enter}');
+        };
+
+        it('asks for a code before the units, and texts nobody by itself', async () => {
+            vi.mocked(getYalamUnits).mockRejectedValueOnce(CODE_REQUIRED);
+            const { user } = renderModal();
+            await screen.findByRole('button', { name: 'שלח קוד ב-SMS' });
+            expect(sendYalamCode).not.toHaveBeenCalled();
+
+            await signInAgain(user);
+
+            expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
+            expect(getYalamUnits).toHaveBeenCalledTimes(2);
+        });
+
+        it('reads the preview again after the code', async () => {
+            vi.mocked(previewYalamExport).mockRejectedValueOnce(CODE_REQUIRED);
+            const { user } = renderModal();
+
+            await signInAgain(user);
+
+            expect(await screen.findByText('יתווספו: 1')).toBeInTheDocument();
+            expect(previewYalamExport).toHaveBeenCalledTimes(2);
+            expect(getYalamUnits).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads the posts again after the code', async () => {
+            vi.mocked(getYalamPostLinks).mockResolvedValue([]);
+            vi.mocked(getYalamPosts).mockRejectedValueOnce(CODE_REQUIRED);
+            const { user } = renderModal();
+
+            await signInAgain(user);
+
+            expect(await screen.findByText('מאבטח 1 בוקר')).toBeInTheDocument();
+            expect(getYalamPosts).toHaveBeenCalledTimes(2);
+        });
+
+        it('never sends an export again by itself', async () => {
+            vi.mocked(applyYalamExport).mockRejectedValueOnce(CODE_REQUIRED);
+            const { user, onClose } = renderModal();
+            await screen.findByText('יתווספו: 1');
+            await user.click(screen.getByRole('button', { name: 'ייצוא ל-Yalam' }));
+
+            await signInAgain(user);
+
+            const exportButton = await screen.findByRole('button', { name: 'ייצוא ל-Yalam' });
+            expect(applyYalamExport).toHaveBeenCalledTimes(1);
+            await user.click(exportButton);
+            await waitFor(() => expect(onClose).toHaveBeenCalled());
+            expect(applyYalamExport).toHaveBeenCalledTimes(2);
         });
     });
 

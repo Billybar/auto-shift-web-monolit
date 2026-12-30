@@ -8,8 +8,10 @@ writes them like a file import (constraints_import_service.import_parsed_constra
 Services flush; the endpoint commits. One exception: before calling Yalam, which can take a minute,
 the read transaction is ended, so the request doesn't hold a pooled DB connection while it waits.
 
-A signed-in Yalam session is kept for a few minutes and reused by the user's next calls (yalam_session):
-an export alone is up to three requests, and each used to sign in again.
+Yalam texts a code to the user's phone at every sign-in, so signing in takes two requests (start_sign_in,
+finish_sign_in) and the signed-in session is reused by all the user's next calls until Yalam ends it
+(yalam_session). A call that finds no session is refused with EXTERNAL_CODE_REQUIRED; it never sends a
+text by itself, because the web reads the units whenever a dialog opens.
 """
 import logging
 import threading
@@ -28,7 +30,7 @@ from app.core.credentials_crypto import UnreadableSecret, decrypt_secret, encryp
 from app.core.enums import ConstraintSource, ErrorCode
 from app.core.errors import AppError
 from app.core.models import ExternalAccount, Location, User
-from app.integrations.yalam_client import YalamClient, YalamUnit, YalamUnitOption
+from app.integrations.yalam_client import YalamClient, YalamPendingSignIn, YalamUnit, YalamUnitOption
 from app.parsers.yalam_parser import parse_yalam_json, yalam_json_names
 from app.services import constraints_import_service, default_constraints_service
 
@@ -43,9 +45,13 @@ YALAM_SIGN_IN_WINDOW_SECONDS = 15 * 60
 _sign_ins_by_user: Dict[int, Deque[float]] = defaultdict(deque)
 _sign_ins_lock = threading.Lock()
 
-# How long after its sign-in a Yalam session is reused. Yalam's own limit isn't known; if it ends one
-# earlier, the client signs in again.
-YALAM_SESSION_REUSE_SECONDS = 10 * 60
+# How long after its sign-in a Yalam session is reused. Yalam's own limit isn't known; when it ends one
+# earlier, the next call finds out.
+YALAM_SESSION_REUSE_SECONDS = 12 * 60 * 60
+
+# How long a sign-in waits for its SMS code, and how many codes can be tried on it
+YALAM_CODE_WAIT_SECONDS = 5 * 60
+YALAM_MAX_CODE_TRIES = 5
 
 
 @dataclass(frozen=True)
@@ -55,18 +61,51 @@ class _SavedSession:
     signed_in_at: float
 
 
-# The last Yalam session per user id. In memory only, never in the DB
+@dataclass
+class _WaitingSignIn:
+    """A sign-in that waits for its SMS code."""
+    username: str
+    # Only for a login that isn't saved yet: it is saved once the code works
+    new_password: Optional[str] = field(repr=False)
+    pending: YalamPendingSignIn
+    cookies: httpx.Cookies = field(repr=False)
+    started_at: float
+    tries: int = 0
+
+
+@dataclass(frozen=True)
+class SignInResult:
+    """What a sign-in led to: the connected account, or the phone (masked) that was sent a code."""
+    account: Optional[ExternalAccount] = None
+    code_sent_to: Optional[str] = None
+
+
+# The last Yalam session, and the sign-in waiting for a code, per user id. In memory only, never in the DB
 _sessions_by_user: Dict[int, _SavedSession] = {}
+_waiting_by_user: Dict[int, _WaitingSignIn] = {}
+_sessions_lock = threading.Lock()
 
 
-def _reusable_session(user_id: int, username: str) -> Optional[_SavedSession]:
-    """The user's recent session of this Yalam login, if any."""
-    saved = _sessions_by_user.get(user_id)
-    if saved is None or saved.username != username:
-        return None
-    if time.monotonic() - saved.signed_in_at >= YALAM_SESSION_REUSE_SECONDS:
-        return None
-    return saved
+def _is_reusable(saved: Optional[_SavedSession], username: str) -> bool:
+    """Whether it is a recent session of this Yalam login."""
+    return (
+        saved is not None and saved.username == username
+        and time.monotonic() - saved.signed_in_at < YALAM_SESSION_REUSE_SECONDS
+    )
+
+
+def _replace_session(user_id: int, expected: Optional[_SavedSession], new: Optional[_SavedSession]) -> None:
+    """
+    Stores the user's session (None forgets it), only if `expected` is still the stored one: a slow call
+    must not overwrite the session of a sign-in, or bring one back after a disconnect, that came meanwhile.
+    """
+    with _sessions_lock:
+        if _sessions_by_user.get(user_id) is not expected:
+            return
+        if new is None:
+            _sessions_by_user.pop(user_id, None)
+        else:
+            _sessions_by_user[user_id] = new
 
 
 def _take_sign_in_quota(user_id: int) -> None:
@@ -95,40 +134,99 @@ def _end_read_transaction(db: Session) -> None:
     db.commit()
 
 
+def _code_required() -> AppError:
+    return AppError(
+        ErrorCode.EXTERNAL_CODE_REQUIRED, "Yalam needs a new sign-in with an SMS code", status_code=409,
+    )
+
+
 @contextmanager
-def yalam_session(
-        db: Session, user: User, username: str, password: str, fresh: bool = False,
-) -> Iterator[YalamClient]:
+def yalam_session(db: Session, user: User, username: str, password: str) -> Iterator[YalamClient]:
     """
-    A Yalam client signed in with the login. It goes on with the user's recent session of that login when
-    there is one; otherwise (or with fresh, which checks the password) it signs in, which counts against
-    the user's sign-in quota, failed or not. Ends the DB read transaction first (see _end_read_transaction).
+    A Yalam client signed in with the saved login. It goes on with the user's session of that login when
+    there is one. Otherwise, or when Yalam has ended it, it signs in with the password, which counts
+    against the user's sign-in quota; when Yalam wants a code too, it raises EXTERNAL_CODE_REQUIRED and no
+    SMS is sent. Ends the DB read transaction first (see _end_read_transaction).
+
+    The session outlives a failed call: only Yalam ending it costs the user another code.
     """
     user_id = user.id  # Read before the transaction ends: reading it later would open a new one
-    saved = None if fresh else _reusable_session(user_id, username)
-    signed_in_at = saved.signed_in_at if saved else 0.0
+    stored = _sessions_by_user.get(user_id)
+    reusable = _is_reusable(stored, username)
+    # When the session this client is in was signed in; None while it isn't in one
+    signed_in_at = stored.signed_in_at if reusable else None
 
     _end_read_transaction(db)
     with YalamClient() as yalam:
         def sign_in() -> None:
-            nonlocal signed_in_at
+            nonlocal stored, signed_in_at
+            signed_in_at = None
+            _replace_session(user_id, stored, None)
+            stored = None
             _take_sign_in_quota(user_id)
-            yalam.login(username, password)
+            if yalam.login(username, password) is not None:
+                raise _code_required()
             signed_in_at = time.monotonic()
 
         try:
-            if saved is None:
-                sign_in()
+            if reusable:
+                yalam.resume_session(stored.cookies, renew=sign_in)
             else:
-                yalam.resume_session(saved.cookies, renew=sign_in)
+                sign_in()
             yield yalam
-        except Exception:
-            # Whatever went wrong, the next try starts from a new sign-in. A refused new login (fresh) says
-            # nothing about the saved one's session, so that stays.
-            if not fresh:
-                _sessions_by_user.pop(user_id, None)
-            raise
-        _sessions_by_user[user_id] = _SavedSession(username, yalam.session_cookies(), signed_in_at)
+        finally:
+            if signed_in_at is not None:
+                _replace_session(user_id, stored, _SavedSession(username, yalam.session_cookies(), signed_in_at))
+
+
+def _start_sign_in(db: Session, user_id: int, username: str, password: str, is_new: bool) -> Optional[str]:
+    """
+    Signs in to Yalam, and has it text a code when it wants one. Returns the masked phone the code went to,
+    or None when no code was needed and the session is ready. Replaces a sign-in that was still waiting.
+    """
+    _take_sign_in_quota(user_id)
+    _end_read_transaction(db)
+    with YalamClient() as yalam:
+        pending = yalam.login(username, password)
+        if pending is not None:
+            yalam.send_sms_code(pending)
+        cookies = yalam.session_cookies()
+
+    now = time.monotonic()
+    with _sessions_lock:
+        _forget_old_waiting(now)
+        if pending is None:
+            _waiting_by_user.pop(user_id, None)
+            _sessions_by_user[user_id] = _SavedSession(username, cookies, now)
+            return None
+        _waiting_by_user[user_id] = _WaitingSignIn(
+            username=username, new_password=password if is_new else None, pending=pending, cookies=cookies,
+            started_at=now,
+        )
+    return pending.masked_phone
+
+
+def _forget_old_waiting(now: float) -> None:
+    """Drops every user's expired sign-ins, so no password stays in memory. Call with _sessions_lock held."""
+    for user_id in [u for u, w in _waiting_by_user.items() if now - w.started_at >= YALAM_CODE_WAIT_SECONDS]:
+        del _waiting_by_user[user_id]
+
+
+def _take_waiting_try(user_id: int) -> _WaitingSignIn:
+    """The user's waiting sign-in, with one more try counted; refuses when there is none, or no tries are left."""
+    with _sessions_lock:
+        _forget_old_waiting(time.monotonic())
+        waiting = _waiting_by_user.get(user_id)
+        if waiting is not None and waiting.tries >= YALAM_MAX_CODE_TRIES:
+            del _waiting_by_user[user_id]
+            waiting = None
+        if waiting is None:
+            raise AppError(
+                ErrorCode.EXTERNAL_CODE_EXPIRED, "No sign-in is waiting for this code; ask for a new one",
+                status_code=409,
+            )
+        waiting.tries += 1
+        return waiting
 
 
 def _require_supported(source: ConstraintSource) -> None:
@@ -153,16 +251,66 @@ def list_accounts(db: Session, user: User) -> List[ExternalAccount]:
     ).scalars())
 
 
-def save_account(db: Session, user: User, source: ConstraintSource, username: str, password: str) -> ExternalAccount:
+def save_account(db: Session, user: User, source: ConstraintSource, username: str, password: str) -> SignInResult:
     """
-    Signs in to the system with the login, and saves it (encrypted) only if that works; replaces the
-    user's earlier login to the system. Flushes.
+    Signs in to the system with the login, and saves it (encrypted) only once that works; replaces the
+    user's earlier login to the system. When Yalam texts a code, nothing is saved until finish_sign_in.
+    Flushes.
     """
     _require_supported(source)
     username = username.strip()
-    with yalam_session(db, user, username, password, fresh=True):
-        pass  # Signing in is the check, so never a reused session
+    code_sent_to = _start_sign_in(db, user.id, username, password, is_new=True)
+    if code_sent_to is not None:
+        return SignInResult(code_sent_to=code_sent_to)
+    return SignInResult(account=_store_account(db, user, source, username, password))
 
+
+def send_code(db: Session, user: User) -> SignInResult:
+    """Signs in to Yalam again with the saved login, which texts a new code (unless Yalam wants none)."""
+    account, password = require_account(db, user, ConstraintSource.YALAM)
+    code_sent_to = _start_sign_in(db, user.id, account.username, password, is_new=False)
+    if code_sent_to is not None:
+        return SignInResult(code_sent_to=code_sent_to)
+    return SignInResult(account=_connected_account(db, user))
+
+
+def finish_sign_in(db: Session, user: User, code: str) -> ExternalAccount:
+    """
+    Completes the user's waiting sign-in with the code from the SMS: keeps its session, and saves the login
+    when it is a new one. Flushes.
+    """
+    user_id = user.id
+    waiting = _take_waiting_try(user_id)
+    _end_read_transaction(db)
+    with YalamClient() as yalam:
+        yalam.resume_session(waiting.cookies)
+        yalam.verify_sms_code(waiting.pending, code)
+        session = _SavedSession(waiting.username, yalam.session_cookies(), time.monotonic())
+
+    with _sessions_lock:
+        if _waiting_by_user.get(user_id) is not waiting:
+            # Disconnected, or another sign-in started, while Yalam checked the code
+            raise AppError(
+                ErrorCode.EXTERNAL_CODE_EXPIRED, "Another sign-in replaced this one", status_code=409,
+            )
+        del _waiting_by_user[user_id]
+        _sessions_by_user[user_id] = session
+
+    if waiting.new_password is None:
+        return _connected_account(db, user)
+    return _store_account(db, user, ConstraintSource.YALAM, waiting.username, waiting.new_password)
+
+
+def _connected_account(db: Session, user: User) -> ExternalAccount:
+    """The saved Yalam login after signing in with it; it may have been disconnected meanwhile."""
+    account, _ = require_account(db, user, ConstraintSource.YALAM)
+    return account
+
+
+def _store_account(
+        db: Session, user: User, source: ConstraintSource, username: str, password: str,
+) -> ExternalAccount:
+    """Saves a login that works, in place of the user's earlier one. Flushes."""
     account = get_account(db, user, source)
     if account is None:
         account = ExternalAccount(user_id=user.id, source=source)
@@ -175,9 +323,14 @@ def save_account(db: Session, user: User, source: ConstraintSource, username: st
 
 
 def delete_account(db: Session, user: User, source: ConstraintSource) -> None:
-    """Forgets the user's login to the system and its session (nothing happens when there is none). Flushes."""
+    """
+    Forgets the user's login to the system, its session and a sign-in waiting for a code (nothing happens
+    when there is none). Flushes.
+    """
     if source == ConstraintSource.YALAM:
-        _sessions_by_user.pop(user.id, None)
+        with _sessions_lock:
+            _sessions_by_user.pop(user.id, None)
+            _waiting_by_user.pop(user.id, None)
     account = get_account(db, user, source)
     if account is not None:
         db.delete(account)

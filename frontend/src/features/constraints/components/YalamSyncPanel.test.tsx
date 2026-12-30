@@ -2,7 +2,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { syncConstraintsFromSource } from '@/api/constraints';
-import { deleteExternalAccount, getExternalAccounts, getYalamUnits, saveExternalAccount } from '@/api/externalAccounts';
+import {
+    deleteExternalAccount, getExternalAccounts, getYalamUnits, saveExternalAccount, sendYalamCode, verifyYalamCode,
+} from '@/api/externalAccounts';
 import { setLocationYalamUnit } from '@/api/locations';
 import { upcomingSunday } from '@/lib/dates';
 import { notify } from '@/lib/notify';
@@ -44,7 +46,9 @@ describe('YalamSyncPanel', () => {
     beforeEach(() => {
         vi.mocked(getExternalAccounts).mockResolvedValue([ACCOUNT]);
         vi.mocked(getYalamUnits).mockResolvedValue([UNIT_A]);
-        vi.mocked(saveExternalAccount).mockResolvedValue(ACCOUNT);
+        vi.mocked(saveExternalAccount).mockResolvedValue({ account: ACCOUNT, code_sent_to: null });
+        vi.mocked(sendYalamCode).mockResolvedValue({ account: null, code_sent_to: '***4567' });
+        vi.mocked(verifyYalamCode).mockResolvedValue(ACCOUNT);
         vi.mocked(deleteExternalAccount).mockResolvedValue(undefined);
         vi.mocked(setLocationYalamUnit).mockResolvedValue(testLocation(5));
         vi.mocked(syncConstraintsFromSource).mockResolvedValue(CLEAN);
@@ -66,6 +70,47 @@ describe('YalamSyncPanel', () => {
             expect(saveExternalAccount).toHaveBeenCalledWith('yalam', { username: 'sched1', password: 'secret' });
             expect(notify.success).toHaveBeenCalledWith('חשבון Yalam חובר', expect.any(String));
             expect(screen.getByRole('button', { name: 'סנכרן עכשיו' })).toBeInTheDocument();
+        });
+
+        it('asks for the code Yalam texted, and connects only after it', async () => {
+            vi.mocked(saveExternalAccount).mockResolvedValue({ account: null, code_sent_to: '***4567' });
+            const { user } = renderModal();
+
+            await user.type(await screen.findByLabelText('שם משתמש ב-Yalam'), 'sched1');
+            await user.type(screen.getByLabelText('סיסמה ב-Yalam'), 'secret');
+            await user.click(screen.getByRole('button', { name: 'חבר חשבון' }));
+
+            const code = await screen.findByLabelText('הקוד מה-SMS');
+            expect(screen.getByText('***4567')).toBeInTheDocument();
+            expect(notify.success).not.toHaveBeenCalled();
+            await user.type(code, '482913');
+            await user.click(screen.getByRole('button', { name: 'אימות' }));
+
+            expect(await screen.findByRole('button', { name: 'סנכרן עכשיו' })).toBeInTheDocument();
+            expect(verifyYalamCode).toHaveBeenCalledWith('482913');
+            expect(notify.success).toHaveBeenCalledWith('חשבון Yalam חובר', expect.any(String));
+            expect(sendYalamCode).not.toHaveBeenCalled();
+        });
+
+        it('sends the login again for a new code, and goes back to it on cancel', async () => {
+            vi.mocked(saveExternalAccount).mockResolvedValue({ account: null, code_sent_to: '***4567' });
+            vi.mocked(verifyYalamCode).mockRejectedValue(apiError(409, 'external_code_expired'));
+            const { user } = renderModal();
+            await user.type(await screen.findByLabelText('שם משתמש ב-Yalam'), 'sched1');
+            await user.type(screen.getByLabelText('סיסמה ב-Yalam'), 'secret');
+            await user.click(screen.getByRole('button', { name: 'חבר חשבון' }));
+            await user.type(await screen.findByLabelText('הקוד מה-SMS'), '482913{Enter}');
+
+            await user.click(await screen.findByRole('button', { name: 'שלח קוד חדש' }));
+
+            // The login isn't saved yet, so the server can't text a code for a saved one
+            await waitFor(() => expect(saveExternalAccount).toHaveBeenCalledTimes(2));
+            expect(saveExternalAccount).toHaveBeenLastCalledWith('yalam', { username: 'sched1', password: 'secret' });
+            expect(sendYalamCode).not.toHaveBeenCalled();
+
+            await waitFor(() => expect(screen.getByRole('button', { name: 'ביטול' })).toBeEnabled());
+            await user.click(screen.getByRole('button', { name: 'ביטול' }));
+            expect(screen.getByLabelText('שם משתמש ב-Yalam')).toHaveValue('sched1');
         });
 
         it('needs a username and a password', async () => {
@@ -176,6 +221,52 @@ describe('YalamSyncPanel', () => {
         expect(await screen.findByText('הסנכרון נכשל')).toBeInTheDocument();
         expect(screen.getByText('לא התקבלו נתונים מ-Yalam. נסה שוב בעוד מספר דקות.')).toBeInTheDocument();
         expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('asks for a new code when Yalam ended the session, then lists the units', async () => {
+        vi.mocked(getYalamUnits).mockRejectedValueOnce(apiError(409, 'external_code_required'));
+        const { user } = renderModal();
+
+        // Opening the dialog texts nobody
+        const send = await screen.findByRole('button', { name: 'שלח קוד ב-SMS' });
+        expect(sendYalamCode).not.toHaveBeenCalled();
+        expect(screen.queryByText('טעינת היחידות מ-Yalam נכשלה')).not.toBeInTheDocument();
+
+        await user.click(send);
+        await user.type(await screen.findByLabelText('הקוד מה-SMS'), '482913{Enter}');
+
+        await waitFor(() => expect(screen.getByLabelText('יחידה ב-Yalam')).toHaveDisplayValue('יחידה א'));
+        expect(getYalamUnits).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for a new code when a sync needs one, and leaves the sync to the user', async () => {
+        vi.mocked(syncConstraintsFromSource).mockRejectedValueOnce(apiError(409, 'external_code_required'));
+        const { user, onClose } = renderModal();
+        await waitFor(() => expect(screen.getByRole('button', { name: 'סנכרן עכשיו' })).toBeEnabled());
+        await user.click(screen.getByRole('button', { name: 'סנכרן עכשיו' }));
+
+        await user.click(await screen.findByRole('button', { name: 'שלח קוד ב-SMS' }));
+        await user.type(await screen.findByLabelText('הקוד מה-SMS'), '482913{Enter}');
+
+        const sync = await screen.findByRole('button', { name: 'סנכרן עכשיו' });
+        expect(syncConstraintsFromSource).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText('הסנכרון נכשל')).not.toBeInTheDocument();
+        // The units were listed already
+        expect(getYalamUnits).toHaveBeenCalledTimes(1);
+
+        await user.click(sync);
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    });
+
+    it('can disconnect or replace the login instead of asking for a code', async () => {
+        vi.mocked(getYalamUnits).mockRejectedValue(apiError(409, 'external_code_required'));
+        const { user } = renderModal();
+        await screen.findByRole('button', { name: 'שלח קוד ב-SMS' });
+
+        await user.click(screen.getByRole('button', { name: 'החלף חשבון' }));
+
+        expect(screen.getByLabelText('שם משתמש ב-Yalam')).toHaveValue('sched1');
+        expect(screen.queryByRole('button', { name: 'שלח קוד ב-SMS' })).not.toBeInTheDocument();
     });
 
     it('offers to replace a login whose password changed in Yalam', async () => {

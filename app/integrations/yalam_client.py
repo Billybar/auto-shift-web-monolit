@@ -3,9 +3,12 @@ The Yalam (Panther) web API, as its own site calls it: sign in, list the units a
 read one week of constraints and absences, and read and fill one week of the work arrangement (the
 schedule export). A signed-in session is an HttpOnly cookie, kept by the httpx client between calls.
 
-Failures become AppErrors the scheduler can act on: a wrong login, a login with two-factor
-authentication (it needs a code the server can't type), or Yalam not answering as expected.
-Passwords, cookies and response bodies are never logged.
+A sign-in has a second step: after the password Yalam texts a code to the user's phone. login() then
+returns the pending sign-in, send_sms_code() has Yalam send the text, and verify_sms_code() completes it.
+
+Failures become AppErrors the scheduler can act on: a wrong login or code, a login whose verification
+isn't set up in Yalam yet, or Yalam not answering as expected.
+Passwords, codes, tokens, cookies and response bodies are never logged.
 
 Yalam drops connections from outside Israel, so with YALAM_PROXY_URL set every call goes through that
 Israeli forward proxy (HTTPS through CONNECT, so the proxy never sees the traffic). The URL holds the
@@ -14,7 +17,7 @@ proxy's password and is never logged.
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -50,6 +53,13 @@ class YalamUnitOption:
     customer_name: str
     branch_name: str
     comp_name: str
+
+
+@dataclass(frozen=True)
+class YalamPendingSignIn:
+    """A sign-in whose password was accepted, waiting for the code Yalam texts to the phone."""
+    token: str = field(repr=False)  # With the code it is as good as a session: never log it
+    masked_phone: str  # As Yalam shows it; empty when it doesn't say
 
 
 @dataclass(frozen=True)
@@ -117,6 +127,9 @@ def _week_range(start_of_week: date) -> dict:
 class YalamClient:
     """One Yalam session. Use it as a context manager, and call login() or resume_session() first."""
 
+    # Yalam's answers to a sign-in step that say something about the login; anything else is a failure of its own
+    _SIGN_IN_STATUSES = (200, 400, 401, 403)
+
     def __init__(self, transport: Optional[httpx.BaseTransport] = None, base_url: str = BASE_URL) -> None:
         # A proxy would route around the given transport (the tests' fake Yalam), so it applies only without one.
         # trust_env off: the setting is the one switch, and a host-wide HTTPS_PROXY never reroutes Yalam.
@@ -139,39 +152,87 @@ class YalamClient:
     def __exit__(self, *exc_info) -> None:
         self._http.close()
 
-    def login(self, username: str, password: str) -> None:
-        """Signs in. Raises EXTERNAL_LOGIN_FAILED for a wrong login, EXTERNAL_TWO_FACTOR when it needs a code."""
+    def login(self, username: str, password: str) -> Optional[YalamPendingSignIn]:
+        """
+        Signs in. Returns None when that is all, or the pending sign-in when Yalam wants a code sent to the
+        phone; nothing is sent yet (see send_sms_code). Raises EXTERNAL_LOGIN_FAILED for a wrong login, and
+        EXTERNAL_TWO_FACTOR when Yalam can't text this login a code.
+        """
         self._http.cookies.clear()  # An ended session's cookie must not travel next to the new one
-        try:
-            response = self._http.post("/login", json={"username": username, "password": password})
-        except httpx.HTTPError as e:
-            logger.warning(f"Yalam login request failed: {type(e).__name__}")
-            raise _fetch_failed("login page") from e
-
         # A wrong login is still a 200, without success: true
-        if response.status_code not in (200, 400, 401, 403):
-            logger.warning(f"Yalam login answered {response.status_code}")
-            raise _fetch_failed("login page")
-        body = self._json_or_none(response)
-        if not isinstance(body, dict):
-            body = {}
+        body = self._sign_in_step("/login", {"username": username, "password": password}, "login page")
 
         if body.get("pending2FA") or body.get("needs2FASetup"):
-            raise AppError(
-                ErrorCode.EXTERNAL_TWO_FACTOR,
-                "This Yalam login uses two-factor authentication, which the sync can't complete",
-            )
+            token = body.get("pendingToken")
+            if token and (body.get("smsEnrolled") or body.get("smsAllowed")):
+                return YalamPendingSignIn(token=str(token), masked_phone=str(body.get("maskedPhone") or ""))
+            raise self._verification_not_set_up()
         if body.get("success") is not True:
             raise AppError(ErrorCode.EXTERNAL_LOGIN_FAILED, "Yalam rejected the username or password")
+        return None
+
+    def send_sms_code(self, pending: YalamPendingSignIn) -> None:
+        """Has Yalam text the code of a pending sign-in to the user's phone."""
+        body = self._sign_in_step("/api/2fa/send-sms-code", {"pendingToken": pending.token}, "SMS code")
+        if body.get("ok") is not True:
+            logger.warning("Yalam refused to send an SMS code")
+            raise _fetch_failed("SMS code")
+
+    def verify_sms_code(self, pending: YalamPendingSignIn, code: str) -> None:
+        """
+        Completes a pending sign-in with the code from the SMS; this client is then signed in. Raises
+        EXTERNAL_CODE_INVALID for a wrong code, and EXTERNAL_TWO_FACTOR when Yalam also wants the user to
+        confirm their details on its site.
+        """
+        body = self._sign_in_step(
+            "/api/2fa/verify", {"pendingToken": pending.token, "method": "sms", "code": code}, "code check",
+        )
+        if body.get("needsContact"):
+            raise self._verification_not_set_up()
+        if body.get("success") is True:
+            return
+        if not body.get("error"):
+            logger.warning("Yalam answered the code check with an unexpected body")
+            raise _fetch_failed("code check")
+        raise AppError(ErrorCode.EXTERNAL_CODE_INVALID, "Yalam rejected the code")
+
+    def _sign_in_step(self, path: str, payload: dict, what: str) -> dict:
+        """One request of the sign-in. Returns Yalam's JSON answer, accepted or refused; {} when it has none."""
+        try:
+            response = self._http.post(path, json=payload)
+        except httpx.HTTPError as e:
+            logger.warning(f"Yalam request for the {what} failed: {type(e).__name__}")
+            raise _fetch_failed(what) from e
+        if response.status_code == httpx.codes.TOO_MANY_REQUESTS:
+            logger.warning(f"Yalam limits the requests for the {what}")
+            raise AppError(
+                ErrorCode.EXTERNAL_RATE_LIMITED, "Yalam asks to wait before trying again", status_code=429,
+            )
+        if response.status_code not in self._SIGN_IN_STATUSES:
+            logger.warning(f"Yalam answered the {what} request with {response.status_code}")
+            raise _fetch_failed(what)
+        body = self._json_or_none(response)
+        return body if isinstance(body, dict) else {}
+
+    @staticmethod
+    def _verification_not_set_up() -> AppError:
+        return AppError(
+            ErrorCode.EXTERNAL_TWO_FACTOR,
+            "This Yalam login has to finish setting up its verification on Yalam's site",
+        )
 
     def session_cookies(self) -> httpx.Cookies:
-        """A copy of the session's cookies, for resume_session. They are as secret as the password: never log them."""
+        """
+        A copy of the session's cookies (or of a pending sign-in's), for resume_session. They are as secret
+        as the password: never log them.
+        """
         return httpx.Cookies(self._http.cookies)
 
-    def resume_session(self, cookies: httpx.Cookies, renew: Callable[[], None]) -> None:
+    def resume_session(self, cookies: httpx.Cookies, renew: Optional[Callable[[], None]] = None) -> None:
         """
-        Goes on with an earlier client's session instead of signing in. If Yalam has ended it, `renew` is
-        called once (it should call login()) and the refused request is sent again.
+        Goes on with an earlier client's session instead of signing in. If Yalam has ended it (a 401),
+        `renew` is called once, and the refused request is sent again. It should sign in again, or raise
+        when it can't.
         """
         self._http.cookies = cookies
         self._renew = renew
@@ -352,8 +413,9 @@ class YalamClient:
 
     def _get_json(self, path: str, params: dict, what: str) -> Any:
         status_code, body = self._try_get(path, params, what)
-        # Reading twice is harmless, so any odd answer on a resumed session is worth a new sign-in
-        if body is None and self._renew_session():
+        # Only a 401 means the session is over. A new sign-in may cost the user an SMS code, so any other
+        # odd answer isn't worth one.
+        if status_code == httpx.codes.UNAUTHORIZED and self._renew_session():
             status_code, body = self._try_get(path, params, what)
         if body is None:
             logger.warning(f"Yalam answered the {what} request with {status_code} and an unexpected body")

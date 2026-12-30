@@ -268,6 +268,28 @@ def test_a_session_that_ends_during_an_apply_is_renewed_and_nothing_is_doubled(d
     assert [(slot, uniq) for _, slot, _, uniq, _, _ in yalam.staffed()] == [(0, 501), (1, 502)]
 
 
+def test_a_session_that_ends_during_an_apply_and_needs_a_code_reports_what_was_saved(db_session, yalam, setup):
+    first, second = setup["employees"]
+    for day in (SUNDAY, MONDAY):
+        _assign(db_session, setup, first, day)
+        _assign(db_session, setup, second, day)
+    _export(db_session, setup, apply=False)
+    yalam.sms = True  # From here on a sign-in needs a code
+
+    def end_after_the_first_save():
+        if len(yalam.requests_to("/CheckExceptions")) == 2:
+            yalam.end_sessions()
+
+    yalam.on_request = end_after_the_first_save
+    result = _export(db_session, setup, apply=True)
+
+    assert (len(result.added), len(result.failed)) == (1, 3)
+    # The first refusal stops the calls: one new sign-in, no text, nothing sent for the other shifts
+    assert len(yalam.requests_to("/login")) == 2 and yalam.sms_sent == 0
+    assert len(yalam.requests_to("/CheckExceptions")) == 2
+    assert len(yalam.staffed()) == 1
+
+
 def test_a_save_that_times_out_on_a_reused_session_is_not_sent_again(db_session, yalam, setup):
     _assign(db_session, setup, setup["employees"][0], SUNDAY)
     _export(db_session, setup, apply=False)

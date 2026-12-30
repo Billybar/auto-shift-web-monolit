@@ -4,11 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { syncConstraintsFromSource } from '@/api/constraints';
 import { logError, toAppError } from '@/api/errors';
-import { deleteExternalAccount, getExternalAccounts, saveExternalAccount } from '@/api/externalAccounts';
+import { deleteExternalAccount, getExternalAccounts, saveExternalAccount, sendYalamCode } from '@/api/externalAccounts';
 import { setLocationYalamUnit } from '@/api/locations';
 import { allowedLocationsKey, yalamUnitsKey, yalamUnitsQuery } from '@/api/queries';
 import { useAppLocation } from '@/context/useAppLocation';
 import { useConfirm } from '@/context/confirmContext';
+import { isYalamCodeRequired } from '@/hooks/useYalamCode';
 import { upcomingSunday } from '@/lib/dates';
 import { notify } from '@/lib/notify';
 import { savedUnitOf, selectedUnitKeyOf, unitKey } from '@/lib/yalamUnits';
@@ -22,8 +23,10 @@ const NO_UNITS: YalamUnitOption[] = [];
 
 /**
  * The constraints sync from Yalam, with no exported file:
- * 1. No saved login: a username / password form. The server signs in to check it before saving it.
+ * 1. No saved login: a username / password form. The server signs in to check it before saving it, and
+ *    Yalam usually texts a code first: `codeStep` then asks for it.
  * 2. A saved login: the location's Yalam unit (remembered once picked) and the week, then "sync now".
+ * Once Yalam ends the server's session, listing the units or syncing needs a new code: `codeStep` again.
  * A clean sync shows a toast; one that needs explaining is kept as `result`, like the file import.
  * Mount it once per opening, since it starts empty. While `active` is false (another tab of the modal
  * is shown) it fetches nothing.
@@ -42,6 +45,8 @@ export function useYalamSync(locationId: number, active = true) {
     const showLoginForm = accountsQuery.isSuccess && (!account || isReplacingAccount);
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
+    // The masked phone that got the code of a login being connected; null while none is waited for
+    const [connectCodeSentTo, setConnectCodeSentTo] = useState<string | null>(null);
 
     // --- The unit and the week ---
     const unitsQuery = useQuery(yalamUnitsQuery(active && !!account && !isReplacingAccount));
@@ -60,16 +65,24 @@ export function useYalamSync(locationId: number, active = true) {
             ...(saved ? [saved] : []),
         ]);
 
+    const handleConnected = (saved: ExternalAccount) => {
+        putAccount(saved);
+        setReplacingAccount(false);
+        setConnectCodeSentTo(null);
+        setPassword('');
+        // Another login may see other units
+        setUnitKey('');
+        queryClient.removeQueries({ queryKey: yalamUnitsKey });
+        notify.success('חשבון Yalam חובר', 'מעכשיו אפשר לסנכרן אילוצים בלחיצה אחת.');
+    };
+
+    const sendLogin = () => saveExternalAccount('yalam', { username: username.trim(), password });
+
     const connectMutation = useMutation({
-        mutationFn: () => saveExternalAccount('yalam', { username: username.trim(), password }),
-        onSuccess: (saved) => {
-            putAccount(saved);
-            setReplacingAccount(false);
-            setPassword('');
-            // Another login may see other units
-            setUnitKey('');
-            queryClient.removeQueries({ queryKey: yalamUnitsKey });
-            notify.success('חשבון Yalam חובר', 'מעכשיו אפשר לסנכרן אילוצים בלחיצה אחת.');
+        mutationFn: sendLogin,
+        onSuccess: ({ account: saved, code_sent_to }) => {
+            if (saved) handleConnected(saved);
+            else setConnectCodeSentTo(code_sent_to ?? '');
         },
         onError: (error) => logError('Failed to connect the Yalam account:', error),
     });
@@ -121,6 +134,7 @@ export function useYalamSync(locationId: number, active = true) {
         try {
             await deleteExternalAccount('yalam');
             putAccount(null);
+            syncMutation.reset();
             queryClient.removeQueries({ queryKey: yalamUnitsKey });
             setUnitKey('');
         } catch (error) {
@@ -162,6 +176,23 @@ export function useYalamSync(locationId: number, active = true) {
         setReplacingAccount(false);
     };
 
+    /** Signed in again with the saved login: load what failed. The user presses sync again. */
+    const handleSignedInAgain = (saved: ExternalAccount) => {
+        putAccount(saved);
+        syncMutation.reset();
+        if (unitsQuery.isError) void unitsQuery.refetch();
+    };
+
+    const needsCode = !showLoginForm
+        && (isYalamCodeRequired(syncMutation.error) || (!unitsQuery.isFetching && isYalamCodeRequired(unitsQuery.error)));
+    // The SMS code to ask for now, as the props of YalamCodeForm. Connecting: the login isn't saved yet, so a
+    // new code means sending it again.
+    const codeStep = showLoginForm && connectCodeSentTo !== null
+        ? { initialSentTo: connectCodeSentTo, sendCode: sendLogin, onSignedIn: handleConnected }
+        : needsCode
+            ? { initialSentTo: null, sendCode: sendYalamCode, onSignedIn: handleSignedInAgain }
+            : null;
+
     const failure = connectMutation.error ?? syncMutation.error;
     const error = validationError ?? (failure ? toAppError(failure).message : null);
     const result: ImportConstraintsResult | null =
@@ -184,6 +215,10 @@ export function useYalamSync(locationId: number, active = true) {
         isConnecting: connectMutation.isPending,
         startReplacingAccount,
         cancelReplacingAccount,
+        // The SMS code
+        codeStep,
+        // Back to the username and password
+        cancelConnectCode: () => setConnectCodeSentTo(null),
         disconnect,
         disconnectError,
         // The unit, the week and the sync

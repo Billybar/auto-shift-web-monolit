@@ -12,7 +12,7 @@ from app.core.models import ExternalAccount, Location, User, WeeklyConstraint, W
 from app.services import constraints_sync_service
 from main import app
 from tests.factories import employee_user, login_as, make_employee, make_location, make_shift
-from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, reset_yalam_sessions
+from tests.fake_yalam import MASKED_PHONE, PASSWORD, SMS_CODE, USERNAME, FakeYalam, reset_yalam_sessions
 
 WEEK = datetime.date(2026, 11, 29)  # A Sunday
 UNIT = {"customer_id": 1021, "branch_id": 1276, "comp_id": 18496}
@@ -77,7 +77,9 @@ def test_saving_a_login_checks_it_and_stores_the_password_encrypted(client, db_s
     response = client.put("/api/external-accounts/yalam", json={"username": f" {USERNAME} ", "password": PASSWORD})
 
     assert response.status_code == 200
-    assert response.json() == {"source": "yalam", "username": USERNAME, "last_synced_at": None}
+    assert response.json() == {
+        "account": {"source": "yalam", "username": USERNAME, "last_synced_at": None}, "code_sent_to": None,
+    }
     assert PASSWORD not in response.text
     account = db_session.execute(select(ExternalAccount)).scalar_one()
     assert account.password_encrypted != PASSWORD
@@ -97,7 +99,7 @@ def test_a_wrong_login_is_refused_and_not_saved(client, db_session, yalam):
     assert db_session.execute(select(ExternalAccount)).first() is None
 
 
-def test_a_login_with_two_factor_is_refused(client, db_session, yalam):
+def test_a_login_that_cannot_get_an_sms_is_refused(client, db_session, yalam):
     yalam.two_factor = True
     user = _scheduler(db_session)
     db_session.commit()
@@ -503,7 +505,8 @@ def test_disconnecting_forgets_the_session(client, db_session, yalam):
     assert not constraints_sync_service._sessions_by_user
 
 
-def test_a_failed_call_forgets_the_session(client, db_session, yalam):
+def test_a_failed_call_keeps_the_session(client, db_session, yalam):
+    """A new sign-in costs an SMS code, so only Yalam ending the session forgets it."""
     user = _scheduler(db_session)
     _account(db_session, user)
     db_session.commit()
@@ -515,7 +518,234 @@ def test_a_failed_call_forgets_the_session(client, db_session, yalam):
     yalam.customers = customers
 
     assert client.get("/api/external-accounts/yalam/units").status_code == 200
-    assert len(yalam.requests_to("/login")) == 2
+    assert len(yalam.requests_to("/login")) == 1
+
+
+# --- Signing in with an SMS code ---
+
+UNITS_URL = "/api/external-accounts/yalam/units"
+SEND_URL = "/api/external-accounts/yalam/send-code"
+VERIFY_URL = "/api/external-accounts/yalam/verify-code"
+LOGIN = {"username": USERNAME, "password": PASSWORD}
+
+
+def _verify(client, code=SMS_CODE):
+    return client.post(VERIFY_URL, json={"code": code})
+
+
+@pytest.fixture
+def sms_user(client, db_session, yalam):
+    """A signed-in scheduler without a saved login, whose Yalam asks for a code at every sign-in."""
+    yalam.sms = True
+    user = _scheduler(db_session)
+    db_session.commit()
+    login_as(app, user)
+    return user
+
+
+@pytest.fixture
+def connected_user(db_session, sms_user):
+    """The same, with the login already saved."""
+    _account(db_session, sms_user)
+    db_session.commit()
+    return sms_user
+
+
+def test_connecting_with_a_code_saves_the_login_only_after_the_code(client, db_session, yalam, sms_user):
+    asked = client.put("/api/external-accounts/yalam", json=LOGIN)
+
+    assert (asked.status_code, asked.json()) == (200, {"account": None, "code_sent_to": MASKED_PHONE})
+    assert yalam.sms_sent == 1
+    assert db_session.execute(select(ExternalAccount)).first() is None
+
+    connected = _verify(client)
+
+    assert (connected.status_code, connected.json()) == (
+        200, {"source": "yalam", "username": USERNAME, "last_synced_at": None},
+    )
+    account = db_session.execute(select(ExternalAccount)).scalar_one()
+    assert decrypt_secret(account.password_encrypted) == PASSWORD
+    # The session of the code serves the next calls: no other sign-in and no other text
+    assert client.get(UNITS_URL).status_code == 200
+    assert (len(yalam.requests_to("/login")), yalam.sms_sent) == (1, 1)
+
+
+def test_a_call_without_a_session_asks_for_a_code_and_texts_nobody(client, yalam, connected_user):
+    response = client.get(UNITS_URL)
+
+    assert (response.status_code, response.json()["code"]) == (409, "external_code_required")
+    assert yalam.sms_sent == 0
+
+
+def test_a_code_for_the_saved_login_opens_a_session(client, yalam, connected_user):
+    sent = client.post(SEND_URL)
+
+    assert (sent.status_code, sent.json()) == (200, {"account": None, "code_sent_to": MASKED_PHONE})
+    assert _verify(client).json()["username"] == USERNAME
+    assert client.get(UNITS_URL).status_code == 200
+    assert yalam.sms_sent == 1
+
+
+def test_send_code_when_yalam_wants_none_signs_in(client, yalam, connected_user):
+    yalam.sms = False
+
+    sent = client.post(SEND_URL)
+
+    assert sent.json() == {
+        "account": {"source": "yalam", "username": USERNAME, "last_synced_at": None}, "code_sent_to": None,
+    }
+    assert client.get(UNITS_URL).status_code == 200
+    assert len(yalam.requests_to("/login")) == 1
+
+
+def test_send_code_without_a_saved_login_is_refused(client, yalam, sms_user):
+    response = client.post(SEND_URL)
+
+    assert (response.status_code, response.json()["code"]) == (409, "external_account_missing")
+    assert yalam.requests == []
+
+
+def test_a_wrong_code_can_be_corrected(client, yalam, connected_user):
+    client.post(SEND_URL)
+
+    wrong = _verify(client, "000000")
+
+    assert (wrong.status_code, wrong.json()["code"]) == (400, "external_code_invalid")
+    assert _verify(client).status_code == 200
+
+
+def test_a_sign_in_takes_only_so_many_codes(client, yalam, connected_user, monkeypatch):
+    monkeypatch.setattr(constraints_sync_service, "YALAM_MAX_CODE_TRIES", 2)
+    client.post(SEND_URL)
+
+    codes = [_verify(client, "000000").json()["code"] for _ in range(2)]
+    used_up = _verify(client)  # Even the right one
+
+    assert codes == ["external_code_invalid"] * 2
+    assert (used_up.status_code, used_up.json()["code"]) == (409, "external_code_expired")
+    assert len(yalam.requests_to("/2fa/verify")) == 2
+
+
+def test_a_code_expires_and_the_password_is_forgotten(client, db_session, yalam, sms_user, monkeypatch):
+    client.put("/api/external-accounts/yalam", json=LOGIN)
+    monkeypatch.setattr(constraints_sync_service, "YALAM_CODE_WAIT_SECONDS", 0)
+
+    response = _verify(client)
+
+    assert (response.status_code, response.json()["code"]) == (409, "external_code_expired")
+    assert not constraints_sync_service._waiting_by_user
+    assert db_session.execute(select(ExternalAccount)).first() is None
+
+
+@pytest.mark.parametrize("code", ["", "12345", "1234567", "12345a", "١٢٣٤٥٦"])
+def test_a_code_that_is_not_6_digits_is_refused_without_a_try(client, yalam, connected_user, code):
+    client.post(SEND_URL)
+
+    assert _verify(client, code).status_code == 422
+    assert yalam.requests_to("/2fa/verify") == []
+
+
+def test_a_login_to_finish_on_yalams_site_is_not_saved(client, db_session, yalam, sms_user):
+    yalam.needs_contact = True
+    client.put("/api/external-accounts/yalam", json=LOGIN)
+
+    assert _verify(client).json()["code"] == "external_two_factor"
+    assert db_session.execute(select(ExternalAccount)).first() is None
+
+
+def test_users_never_share_a_waiting_sign_in(client, db_session, yalam, connected_user):
+    other = _scheduler(db_session, email="other@test.com")
+    _account(db_session, other)
+    db_session.commit()
+    client.post(SEND_URL)
+
+    login_as(app, other)
+    assert _verify(client).json()["code"] == "external_code_expired"
+    login_as(app, connected_user)
+    assert _verify(client).status_code == 200
+
+
+def test_disconnecting_forgets_a_waiting_sign_in(client, db_session, yalam, sms_user):
+    client.put("/api/external-accounts/yalam", json=LOGIN)
+    client.delete("/api/external-accounts/yalam")
+
+    assert _verify(client).json()["code"] == "external_code_expired"
+    assert db_session.execute(select(ExternalAccount)).first() is None
+
+
+def test_disconnecting_while_yalam_checks_the_code_wins(client, db_session, yalam, sms_user):
+    client.put("/api/external-accounts/yalam", json=LOGIN)
+    yalam.on_request = lambda: constraints_sync_service._waiting_by_user.clear()  # What a disconnect does
+
+    assert _verify(client).json()["code"] == "external_code_expired"
+    assert not constraints_sync_service._sessions_by_user
+    assert db_session.execute(select(ExternalAccount)).first() is None
+
+
+def test_a_session_yalam_ended_asks_for_a_code(client, yalam, connected_user):
+    client.post(SEND_URL)
+    _verify(client)
+
+    yalam.end_sessions()
+    response = client.get(UNITS_URL)
+
+    assert (response.status_code, response.json()["code"]) == (409, "external_code_required")
+    assert yalam.sms_sent == 1
+    assert not constraints_sync_service._sessions_by_user
+
+
+def test_a_slow_call_does_not_overwrite_a_newer_session(client, db_session, yalam, connected_user):
+    client.post(SEND_URL)
+    _verify(client)
+    newer = constraints_sync_service._SavedSession(USERNAME, constraints_sync_service.httpx.Cookies(), 0.0)
+
+    def sign_in_meanwhile():
+        yalam.on_request = None
+        constraints_sync_service._sessions_by_user[connected_user.id] = newer
+
+    yalam.on_request = sign_in_meanwhile
+    assert client.get(UNITS_URL).status_code == 200
+    assert constraints_sync_service._sessions_by_user[connected_user.id] is newer
+
+    # Nor drop it, when the older session turns out to be over
+    constraints_sync_service._sessions_by_user.clear()
+    client.post(SEND_URL)
+    _verify(client)
+    yalam.end_sessions()
+    yalam.on_request = sign_in_meanwhile
+    assert client.get(UNITS_URL).json()["code"] == "external_code_required"
+    assert constraints_sync_service._sessions_by_user[connected_user.id] is newer
+
+
+def test_codes_count_against_the_sign_in_quota(client, yalam, connected_user, monkeypatch):
+    monkeypatch.setattr(constraints_sync_service, "YALAM_SIGN_INS_PER_WINDOW", 2)
+
+    answers = [client.post(SEND_URL) for _ in range(3)]
+
+    assert [r.status_code for r in answers] == [200, 200, 429]
+    assert yalam.sms_sent == 2
+
+
+def test_no_db_transaction_is_open_during_a_sign_in_with_a_code(client, db_session, yalam, sms_user):
+    seen = []
+    yalam.on_request = lambda: seen.append(db_session.in_transaction())
+
+    client.put("/api/external-accounts/yalam", json=LOGIN)
+    _verify(client)
+    client.post(SEND_URL)
+
+    assert len(seen) == 5 and not any(seen)
+
+
+def test_the_sms_flow_logs_no_secrets(client, yalam, sms_user, caplog):
+    caplog.set_level("DEBUG")
+
+    client.put("/api/external-accounts/yalam", json=LOGIN)
+    waiting = constraints_sync_service._waiting_by_user[sms_user.id]
+    _verify(client)
+
+    for secret in (PASSWORD, SMS_CODE, waiting.pending.token):
+        assert secret not in caplog.text and secret not in repr(waiting)
 
 
 # --- The public demo has no constraints import ---
@@ -535,6 +765,8 @@ def test_the_demo_has_no_constraints_import(client, db_session, yalam, monkeypat
         client.get("/api/external-accounts/"),
         client.get("/api/external-accounts/yalam/units"),
         client.delete("/api/external-accounts/yalam"),
+        client.post("/api/external-accounts/yalam/send-code"),
+        client.post("/api/external-accounts/yalam/verify-code", json={"code": SMS_CODE}),
         client.put(f"/api/locations/{location.id}/yalam-unit", json=UNIT),
         client.post("/api/constraints/import-sync", json={
             "source": "yalam", "location_id": location.id, "start_of_week": str(WEEK),

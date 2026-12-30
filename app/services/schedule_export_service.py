@@ -23,7 +23,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import schemas, shift_timing
-from app.core.enums import ConstraintSource
+from app.core.enums import ConstraintSource, ErrorCode
 from app.core.errors import AppError
 from app.core.models import Assignment, Employee, Location, Position, ShiftDefinition, User, YalamPostLink
 from app.integrations.yalam_client import YalamClient, YalamWeekCell
@@ -331,7 +331,8 @@ def export_week(
     """
     Works out the week's export to Yalam and, with apply, saves it there one shift at a time:
     Yalam's exception check first (an absent employee is skipped, a double shift is saved with a
-    warning), then the save. One failed save doesn't stop the others. Flushes; the caller commits.
+    warning), then the save. One failed save doesn't stop the others, unless Yalam ended the session: then
+    the rest are reported as failed too, next to what was already saved. Flushes; the caller commits.
     """
     start_of_week = default_constraints_service.week_start_of(start_of_week)
     unit = constraints_sync_service.require_yalam_unit(location)
@@ -351,8 +352,14 @@ def export_week(
 
         if apply:
             saved_adds, saved_updates = [], []
-            for change, is_add in [(c, True) for c in plan.adds] + [(c, False) for c in plan.updates]:
-                outcome, desc = _save(yalam, change, is_add)
+            changes = [(c, True) for c in plan.adds] + [(c, False) for c in plan.updates]
+            for i, (change, is_add) in enumerate(changes):
+                try:
+                    outcome, desc = _save(yalam, change, is_add)
+                except AppError as e:
+                    logger.warning(f"The Yalam session ended during an export: {e.code.value}")
+                    failed.extend(c for c, _ in changes[i:])
+                    break
                 if outcome == "absent":
                     absent.append((change, desc))
                     continue
@@ -407,7 +414,8 @@ def _code_to_uniq(overview: List[dict]) -> Dict[str, int]:
 def _save(yalam: YalamClient, change: Change, is_add: bool) -> Tuple[str, str]:
     """
     Checks and saves one change. Returns ("saved", warning text or ""), ("absent", Yalam's text) or
-    ("failed", ""). Never raises for a Yalam failure: the export goes on with the next shift.
+    ("failed", "") when Yalam refused the shift. Raises only when the session is over and can't be renewed,
+    e.g. because a new sign-in needs an SMS code: no other shift can be saved then.
     """
     shift = change.shift
     uid = 0 if is_add else change.cell.unique_id
@@ -422,6 +430,8 @@ def _save(yalam: YalamClient, change: Change, is_add: bool) -> Tuple[str, str]:
             return "absent", check.description
         yalam.save_shift(**args)
     except AppError as e:
+        if e.code != ErrorCode.EXTERNAL_PUSH_FAILED:
+            raise
         logger.warning(f"Yalam refused a shift of employee {shift.employee_id} on {shift.day}: {e.code.value}")
         return "failed", ""
     return "saved", check.description if check.workday_warn else ""

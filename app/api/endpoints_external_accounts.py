@@ -1,6 +1,8 @@
 """
 The current user's saved logins to external systems (Yalam), used by the constraints sync
-(POST /api/constraints/import-sync). Every route reads and writes the caller's own logins only.
+(POST /api/constraints/import-sync) and the schedule export. Every route reads and writes the caller's own
+logins only. A Yalam sign-in usually takes two requests: one that has Yalam text a code to the phone
+(saving the login, or /yalam/send-code for the saved one), and /yalam/verify-code with that code.
 Passwords are write-only: no response carries one.
 """
 from typing import List
@@ -27,7 +29,7 @@ def list_external_accounts(
     return constraints_sync_service.list_accounts(db, current_user)
 
 
-@router.put("/{source}", response_model=schemas.ExternalAccountResponse)
+@router.put("/{source}", response_model=schemas.ExternalSignInResponse)
 def save_external_account(
         source: ConstraintSource,
         account_in: schemas.ExternalAccountSave,
@@ -36,11 +38,35 @@ def save_external_account(
 ):
     """
     Saves the caller's login to the system, replacing an earlier one. The login is checked by signing
-    in first; a wrong one is refused and not saved.
+    in first; a wrong one is refused and not saved. When the system texts a code, the login is saved only
+    by /yalam/verify-code.
     """
-    account = constraints_sync_service.save_account(
+    result = constraints_sync_service.save_account(
         db, current_user, source, account_in.username, account_in.password
     )
+    db.commit()
+    return result
+
+
+@router.post("/yalam/send-code", response_model=schemas.ExternalSignInResponse)
+def send_yalam_code(
+        db: Session = Depends(get_db),
+        current_user: models.User = Depends(get_current_scheduler_user),
+):
+    """Signs in to Yalam with the caller's saved login, which texts a code to their phone."""
+    result = constraints_sync_service.send_code(db, current_user)
+    db.commit()
+    return result
+
+
+@router.post("/yalam/verify-code", response_model=schemas.ExternalAccountResponse)
+def verify_yalam_code(
+        code_in: schemas.YalamCodeVerify,
+        db: Session = Depends(get_db),
+        current_user: models.User = Depends(get_current_scheduler_user),
+):
+    """Completes the caller's Yalam sign-in with the code from the SMS, and saves the login if it is new."""
+    account = constraints_sync_service.finish_sign_in(db, current_user, code_in.code)
     db.commit()
     db.refresh(account)
     return account

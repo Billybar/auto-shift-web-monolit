@@ -3,12 +3,14 @@ import type { FormEvent, ReactNode } from 'react';
 import { Loader2, Plus, Send, Settings2, Trash2, X } from 'lucide-react';
 
 import type { AppError } from '@/api/errors';
+import { sendYalamCode } from '@/api/externalAccounts';
 import Button from '@/components/ui/Button';
 import FormField from '@/components/ui/FormField';
 import IconButton from '@/components/ui/IconButton';
 import InlineAlert from '@/components/ui/InlineAlert';
 import { Select } from '@/components/ui/Input';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/Dialog';
+import YalamCodeForm from '@/components/yalam/YalamCodeForm';
 import { type YalamExport, useYalamExport } from '@/features/schedule/hooks/useYalamExport';
 import { unitKey, unitLabel } from '@/lib/yalamUnits';
 import type { Position, ShiftDefinition, YalamExportItem, YalamExportResult, YalamExportSkipReason, YalamPost } from '@/types';
@@ -99,26 +101,32 @@ export default function ExportToYalamModal({ locationId, weekStart, shifts, posi
                 </div>
 
                 <div className="p-6 space-y-5">
-                    {exporter.unitsLoadError ? (
-                        <ErrorAlert title="טעינת היחידות מ-Yalam נכשלה" error={exporter.unitsLoadError} onRetry={exporter.reloadUnits} />
+                    {exporter.needsCode ? (
+                        <YalamCodeForm sendCode={sendYalamCode} onSignedIn={exporter.handleSignedIn} onCancel={onClose} />
                     ) : (
-                        <UnitPicker exporter={exporter} disabled={isBusy || exporter.isReadingYalam} />
-                    )}
+                        <>
+                            {exporter.unitsLoadError ? (
+                                <ErrorAlert title="טעינת היחידות מ-Yalam נכשלה" error={exporter.unitsLoadError} onRetry={exporter.reloadUnits} />
+                            ) : (
+                                <UnitPicker exporter={exporter} disabled={isBusy || exporter.isReadingYalam} />
+                            )}
 
-                    {exporter.unitsLoadError ? null : exporter.isLoadingLinks || exporter.isLoadingUnits ? (
-                        <Spinner label="טוען..." />
-                    ) : exporter.linksLoadError ? (
-                        <ErrorAlert title="טעינת שיוך העמדות נכשלה" error={exporter.linksLoadError} onRetry={exporter.reloadLinks} />
-                    ) : exporter.units.length === 0 ? (
-                        <InlineAlert variant="info" title="אין יחידות ב-Yalam">חשבון ה-Yalam המחובר לא רואה אף יחידה.</InlineAlert>
-                    ) : !exporter.selectedUnitKey ? (
-                        <InlineAlert variant="info" title="בחר יחידה">בחר את היחידה ב-Yalam שאליה לייצא את הסידור.</InlineAlert>
-                    ) : exporter.result ? (
-                        <ExportResultView result={exporter.result} onBack={exporter.backToPreview} onClose={onClose} />
-                    ) : exporter.step === 'links' ? (
-                        <LinksStep exporter={exporter} shifts={shifts} positions={positions} onClose={onClose} />
-                    ) : (
-                        <PreviewStep exporter={exporter} onApply={() => void handleApply()} onClose={onClose} />
+                            {exporter.unitsLoadError ? null : exporter.isLoadingLinks || exporter.isLoadingUnits ? (
+                                <Spinner label="טוען..." />
+                            ) : exporter.linksLoadError ? (
+                                <ErrorAlert title="טעינת שיוך העמדות נכשלה" error={exporter.linksLoadError} onRetry={exporter.reloadLinks} />
+                            ) : exporter.units.length === 0 ? (
+                                <InlineAlert variant="info" title="אין יחידות ב-Yalam">חשבון ה-Yalam המחובר לא רואה אף יחידה.</InlineAlert>
+                            ) : !exporter.selectedUnitKey ? (
+                                <InlineAlert variant="info" title="בחר יחידה">בחר את היחידה ב-Yalam שאליה לייצא את הסידור.</InlineAlert>
+                            ) : exporter.result ? (
+                                <ExportResultView result={exporter.result} onBack={exporter.backToPreview} onClose={onClose} />
+                            ) : exporter.step === 'links' ? (
+                                <LinksStep exporter={exporter} shifts={shifts} positions={positions} onClose={onClose} />
+                            ) : (
+                                <PreviewStep exporter={exporter} onApply={() => void handleApply()} onClose={onClose} />
+                            )}
+                        </>
                     )}
                 </div>
             </DialogContent>

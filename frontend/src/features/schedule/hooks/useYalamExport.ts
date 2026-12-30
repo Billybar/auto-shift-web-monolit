@@ -9,6 +9,7 @@ import {
     applyYalamExport, getYalamPostLinks, getYalamPosts, previewYalamExport, saveYalamPostLinks,
 } from '@/api/yalamExport';
 import { useAppLocation } from '@/context/useAppLocation';
+import { isYalamCodeRequired } from '@/hooks/useYalamCode';
 import { notify } from '@/lib/notify';
 import { savedUnitOf, selectedUnitKeyOf, unitKey } from '@/lib/yalamUnits';
 import type { YalamExportResult, YalamPost, YalamPostLink, YalamUnitOption } from '@/types';
@@ -62,6 +63,7 @@ export const isCleanExport = (result: YalamExportResult): boolean =>
  * 1. links: which of the location's shifts each Yalam post holds. Shown first while none of the unit's
  *    posts has one, or when the user asks to edit them. The posts come from Yalam's week.
  * 2. preview: what the export would add and change, then apply.
+ * Once Yalam ends the server's session, any of the Yalam calls may need a new SMS code (`needsCode`).
  * Mount it once per opening of the dialog: it starts from the saved links.
  */
 export function useYalamExport(locationId: number, startOfWeek: string) {
@@ -230,10 +232,25 @@ export function useYalamExport(locationId: number, startOfWeek: string) {
         setChosenStep('preview');
     };
 
+    const yalamQueries = [unitsQuery, previewQuery, postsQuery];
+    const needsCode = isYalamCodeRequired(applyMutation.error)
+        || yalamQueries.some(query => !query.isFetching && isYalamCodeRequired(query.error));
+
+    /** Signed in to Yalam again: read what failed. An export that was refused is never sent again by itself. */
+    const handleSignedIn = () => {
+        applyMutation.reset();
+        for (const query of yalamQueries) {
+            if (isYalamCodeRequired(query.error)) void query.refetch();
+        }
+    };
+
     const errorOf = (error: unknown) => (error ? toAppError(error) : null);
 
     return {
         step,
+        // A new sign-in to Yalam with an SMS code comes before anything else
+        needsCode,
+        handleSignedIn,
         // The Yalam unit
         units,
         isLoadingUnits: unitsQuery.isLoading,

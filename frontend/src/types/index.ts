@@ -575,6 +575,15 @@ export interface ExternalAccount {
     last_synced_at: string | null;
 }
 
+/**
+ * What a sign-in to an external system led to; exactly one is set. `code_sent_to` is the masked phone that
+ * was texted a code ('' when the system doesn't say which); the sign-in waits for it.
+ */
+export interface ExternalSignIn {
+    account: ExternalAccount | null;
+    code_sent_to: string | null;
+}
+
 /** A Yalam unit by its ids in Yalam. */
 export interface YalamUnit {
     customer_id: number;
@@ -813,6 +822,9 @@ export type ErrorCode =
     | 'external_account_missing'
     | 'external_login_failed'
     | 'external_two_factor'
+    | 'external_code_required'
+    | 'external_code_invalid'
+    | 'external_code_expired'
     | 'external_fetch_failed'
     | 'external_unit_not_set'
     | 'external_rate_limited'

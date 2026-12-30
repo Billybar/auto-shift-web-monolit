@@ -8,6 +8,10 @@ The work arrangement (recorded 2026-12-09): `week_items` is the week's Items, bu
 `UpdateShift` writes into them the way Yalam does (an add takes the post's first free slot that day),
 `exception_warnings` sets CheckExceptions' answer per (EmpUniqID, "YYYY-MM-DD"), and `fail_update_for`
 makes UpdateShift answer 500 for an EmpUniqID. `end_sessions` makes Yalam forget every signed-in session.
+
+With `sms`, a login waits for a code (read from Yalam's login page, 2026-12-30): the password step gives a
+pending token, send-sms-code texts SMS_CODE (`sms_sent` counts the texts), and verify opens the session.
+`needs_contact` makes verify send the user to Yalam's site. `two_factor` is a login that can't use SMS.
 """
 import json
 from datetime import date, timedelta
@@ -20,12 +24,15 @@ from app.services import constraints_sync_service
 
 USERNAME = "scheduler1"  # ggignore: fake login for tests
 PASSWORD = "correct-horse"  # ggignore: fake login for tests
+SMS_CODE = "482913"
+MASKED_PHONE = "***-***4567"
 
 
 def reset_yalam_sessions() -> None:
-    """Forgets the service's sign-in counts and saved sessions: user ids restart in every test."""
+    """Forgets the service's sign-in counts, sessions and waiting sign-ins: user ids restart in every test."""
     constraints_sync_service._sign_ins_by_user.clear()
     constraints_sync_service._sessions_by_user.clear()
+    constraints_sync_service._waiting_by_user.clear()
 
 
 def post_row(site_id: int, name: str, slot: int, days: List[date], start: str, end: str) -> dict:
@@ -57,6 +64,10 @@ class FakeYalam:
         self.username = USERNAME
         self.password = PASSWORD
         self.two_factor = False
+        self.sms = False
+        self.needs_contact = False
+        self.sms_sent = 0
+        self._pending: Dict[str, str] = {}  # Pending token -> the cookie given with it
         self.employees = employees or []
         self.absences = absences or []
         self.customers = [{"CustomerID": 1021, "CustomerName": "לקוח"}]
@@ -131,6 +142,27 @@ class FakeYalam:
               "warnDesc": warn.get("warnDesc", "")}],
         ])
 
+    def _open_session(self) -> httpx.Response:
+        self._sign_ins += 1
+        cookie = f".~.=session-{self._sign_ins}"
+        self._sessions.add(cookie)
+        return httpx.Response(200, json={"success": True, "user": {"id": 1}},
+                              headers={"Set-Cookie": f"{cookie}; Path=/; HttpOnly"})
+
+    def _second_step(self, path: str, body: dict, cookie: Optional[str]) -> httpx.Response:
+        token = body.get("pendingToken")
+        if token not in self._pending or self._pending[token] != cookie:
+            return httpx.Response(401, json={"error": "פג תוקף ההתחברות"})
+        if path.endswith("/send-sms-code"):
+            self.sms_sent += 1
+            return httpx.Response(200, json={"ok": True})
+        if (body.get("method"), body.get("code")) != ("sms", SMS_CODE):
+            return httpx.Response(400, json={"error": "קוד שגוי"})
+        del self._pending[token]
+        if self.needs_contact:
+            return httpx.Response(200, json={"needsContact": True, "contactToken": "contact-1"})
+        return self._open_session()
+
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.on_request is not None:
@@ -142,11 +174,20 @@ class FakeYalam:
             if (body.get("username"), body.get("password")) != (self.username, self.password):
                 return httpx.Response(200, json={"user": None, "message": "שם משתמש או סיסמה שגויים"})
             if self.two_factor:
-                return httpx.Response(200, json={"success": False, "user": None, "pending2FA": True})
-            self._sign_ins += 1
-            cookie = f".~.=session-{self._sign_ins}"
-            self._sessions.add(cookie)
-            return httpx.Response(200, json={"success": True, "user": {"id": 1}}, headers={"Set-Cookie": f"{cookie}; Path=/; HttpOnly"})
+                return httpx.Response(200, json={"success": False, "user": None, "pending2FA": True,
+                                                 "pendingToken": "pending-0", "smsEnrolled": False, "smsAllowed": False})
+            if self.sms:
+                number = len(self._pending) + 1
+                token, cookie = f"pending-token-{number}", f".~.=pending-{number}"
+                self._pending[token] = cookie
+                return httpx.Response(200, json={
+                    "success": False, "user": None, "pending2FA": True, "pendingToken": token,
+                    "smsEnrolled": True, "smsAllowed": True, "maskedPhone": MASKED_PHONE,
+                }, headers={"Set-Cookie": f"{cookie}; Path=/; HttpOnly"})
+            return self._open_session()
+
+        if path in ("/api/2fa/send-sms-code", "/api/2fa/verify") and request.method == "POST":
+            return self._second_step(path, json.loads(request.content), request.headers.get("cookie"))
 
         if request.headers.get("cookie") not in self._sessions:
             return httpx.Response(401, json={"message": "Unauthorized"})

@@ -6,8 +6,10 @@ import pytest
 from app.core.enums import ErrorCode
 from app.core.errors import AppError
 from app.integrations import yalam_client
-from app.integrations.yalam_client import YalamClient, YalamExceptionCheck, YalamUnit, YalamUnitOption, YalamWeekCell
-from tests.fake_yalam import PASSWORD, USERNAME, FakeYalam, post_row, week_days
+from app.integrations.yalam_client import (
+    YalamClient, YalamExceptionCheck, YalamPendingSignIn, YalamUnit, YalamUnitOption, YalamWeekCell,
+)
+from tests.fake_yalam import MASKED_PHONE, PASSWORD, SMS_CODE, USERNAME, FakeYalam, post_row, week_days
 
 UNIT = YalamUnit(customer_id=1021, branch_id=1276, comp_id=18496)
 WEEK = date(2026, 11, 29)
@@ -73,6 +75,88 @@ def test_wrong_login_and_two_factor_are_told_apart():
     yalam.two_factor = True
     with yalam.client() as client:
         assert _error_code(lambda: client.login(USERNAME, PASSWORD)) == ErrorCode.EXTERNAL_TWO_FACTOR
+
+
+# --- The SMS code ---
+
+def test_a_login_with_a_code_is_signed_in_after_the_code():
+    yalam = FakeYalam()
+    yalam.sms = True
+
+    with yalam.client() as client:
+        pending = client.login(USERNAME, PASSWORD)
+        assert (pending.masked_phone, yalam.sms_sent) == (MASKED_PHONE, 0)  # The password alone texts nobody
+        client.send_sms_code(pending)
+        client.verify_sms_code(pending, SMS_CODE)
+        assert client.fetch_constraints(UNIT, WEEK) == []
+
+    assert yalam.sms_sent == 1
+    assert yalam.bodies_to("/2fa/send-sms-code") == [{"pendingToken": pending.token}]
+    assert yalam.bodies_to("/2fa/verify") == [{"pendingToken": pending.token, "method": "sms", "code": SMS_CODE}]
+    assert yalam.requests_to("/2fa/verify")[0].url.path == "/YLMNochcechut/api/api/2fa/verify"
+
+
+def test_a_code_can_be_checked_by_another_client_with_the_pending_cookies():
+    yalam = FakeYalam()
+    yalam.sms = True
+    with yalam.client() as client:
+        pending = client.login(USERNAME, PASSWORD)
+        client.send_sms_code(pending)
+        cookies = client.session_cookies()
+
+    with yalam.client() as client:
+        client.resume_session(cookies)
+        client.verify_sms_code(pending, SMS_CODE)
+        assert client.fetch_constraints(UNIT, WEEK) == []
+
+
+def test_a_wrong_code_and_a_login_to_finish_on_yalams_site_are_told_apart():
+    yalam = FakeYalam()
+    yalam.sms = yalam.needs_contact = True
+    with yalam.client() as client:
+        pending = client.login(USERNAME, PASSWORD)
+        assert _error_code(lambda: client.verify_sms_code(pending, "000000")) == ErrorCode.EXTERNAL_CODE_INVALID
+        assert _error_code(lambda: client.verify_sms_code(pending, SMS_CODE)) == ErrorCode.EXTERNAL_TWO_FACTOR
+
+
+@pytest.mark.parametrize("answer, send_code, verify_code", [
+    (httpx.Response(200, json={}), ErrorCode.EXTERNAL_FETCH_FAILED, ErrorCode.EXTERNAL_FETCH_FAILED),
+    (httpx.Response(200, text="<html>"), ErrorCode.EXTERNAL_FETCH_FAILED, ErrorCode.EXTERNAL_FETCH_FAILED),
+    (httpx.Response(400, json={"error": "no"}), ErrorCode.EXTERNAL_FETCH_FAILED, ErrorCode.EXTERNAL_CODE_INVALID),
+    (httpx.Response(429, json={"error": "wait"}), ErrorCode.EXTERNAL_RATE_LIMITED, ErrorCode.EXTERNAL_RATE_LIMITED),
+    (httpx.Response(503, text="down"), ErrorCode.EXTERNAL_FETCH_FAILED, ErrorCode.EXTERNAL_FETCH_FAILED),
+])
+def test_refusals_and_odd_answers_of_the_second_step(answer, send_code, verify_code):
+    pending = YalamPendingSignIn(token="t", masked_phone="")
+    with YalamClient(transport=httpx.MockTransport(lambda request: answer)) as client:
+        assert _error_code(lambda: client.send_sms_code(pending)) == send_code
+        assert _error_code(lambda: client.verify_sms_code(pending, SMS_CODE)) == verify_code
+
+
+def test_tokens_and_codes_are_never_logged(caplog):
+    caplog.set_level("DEBUG")
+    yalam = FakeYalam()
+    yalam.sms = True
+    with yalam.client() as client:
+        pending = client.login(USERNAME, PASSWORD)
+        client.send_sms_code(pending)
+        _error_code(lambda: client.verify_sms_code(pending, "000000"))
+        client.verify_sms_code(pending, SMS_CODE)
+
+    assert pending.token not in repr(pending)
+    for secret in (pending.token, SMS_CODE, "000000", PASSWORD):
+        assert secret not in caplog.text
+
+
+def test_only_a_401_renews_a_resumed_session():
+    status, renewals = 502, []
+    with YalamClient(transport=httpx.MockTransport(lambda request: httpx.Response(status, text="x"))) as client:
+        client.resume_session(httpx.Cookies(), renew=lambda: renewals.append(status))
+        _error_code(lambda: client.fetch_constraints(UNIT, WEEK))
+        assert renewals == []
+        status = 401
+        _error_code(lambda: client.fetch_constraints(UNIT, WEEK))
+        assert renewals == [401]
 
 
 def test_a_request_without_a_session_fails_to_fetch():

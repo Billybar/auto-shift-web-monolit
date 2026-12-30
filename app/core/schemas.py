@@ -871,6 +871,20 @@ class ExternalAccountResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class ExternalSignInResponse(BaseModel):
+    """
+    What a sign-in led to; exactly one is set. `code_sent_to` is the masked phone Yalam texted a code to
+    (empty when Yalam doesn't say which): the sign-in waits for it, and a new login isn't saved yet.
+    """
+    account: Optional[ExternalAccountResponse] = None
+    code_sent_to: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+class YalamCodeVerify(BaseModel):
+    """The code from Yalam's SMS."""
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
 class YalamUnitIds(BaseModel):
     """A Yalam unit by its ids in Yalam: customer, branch and company."""
     customer_id: int = Field(gt=0)
