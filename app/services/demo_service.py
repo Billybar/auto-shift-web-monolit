@@ -33,15 +33,16 @@ from app.services.constraint_group_service import create_group_for
 DEMO_ORG_PREFIX = "Demo-"
 DEMO_EMAIL_DOMAIN = "demo.autoshift.co.il"
 
-# (constraints-board row, name, start, end): a guard shift and a supervisor shift of each category
-# (see app/core/shift_timing.py). The two share one board row, so employees mark them together.
+# (constraints-board row, name, start, end, color): a guard shift and a supervisor shift of each category
+# (see app/core/shift_timing.py). The two share one board row, so employees mark them together, and one
+# color: green, blue and pink of the web's SHIFT_COLORS, so the shift's edit menu shows it as chosen.
 _SHIFTS = [
-    ("בוקר", "בוקר מאבטח", "07:00", "15:00"),
-    ("בוקר", "בוקר אחמש", "07:00", "15:00"),
-    ("ערב", "ערב מאבטח", "15:00", "23:00"),
-    ("ערב", "ערב אחמש", "15:00", "23:00"),
-    ("לילה", "לילה מאבטח", "23:00", "07:00"),
-    ("לילה", "לילה אחמש", "23:00", "07:00"),
+    ("בוקר", "בוקר מאבטח", "07:00", "15:00", "ECFDF5"),
+    ("בוקר", "בוקר אחמש", "07:00", "15:00", "ECFDF5"),
+    ("ערב", "ערב מאבטח", "15:00", "23:00", "EFF6FF"),
+    ("ערב", "ערב אחמש", "15:00", "23:00", "EFF6FF"),
+    ("לילה", "לילה מאבטח", "23:00", "07:00", "FFF1F2"),
+    ("לילה", "לילה אחמש", "23:00", "07:00", "FFF1F2"),
 ]
 
 # (first name, last name, color, max shifts per week, max nights, shift-supervisor role)
@@ -212,8 +213,8 @@ def create_sandbox(db: Session) -> User:
 
     shifts = []
     groups = {}  # Board row name -> its group, in board order
-    for row, name, start, end in _SHIFTS:
-        shift = ShiftDefinition(location_id=location.id, name=name, start_time=start, end_time=end)
+    for row, name, start, end, color in _SHIFTS:
+        shift = ShiftDefinition(location_id=location.id, name=name, start_time=start, end_time=end, color=color)
         if row in groups:
             shift.constraint_group = groups[row]
         else:

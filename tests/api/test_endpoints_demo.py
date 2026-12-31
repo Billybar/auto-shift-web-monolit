@@ -63,6 +63,8 @@ def test_session_creates_a_seeded_sandbox(client, db_session, demo_on):
     location_id = me["locations"][0]["id"]
     shifts = db_session.execute(select(ShiftDefinition).where(ShiftDefinition.location_id == location_id)).scalars().all()
     assert len(shifts) == 6
+    # One board color per time of day
+    assert {(s.start_time, s.color) for s in shifts} == {("07:00", "ECFDF5"), ("15:00", "EFF6FF"), ("23:00", "FFF1F2")}
     employee_ids = db_session.execute(select(Employee.id).where(Employee.location_id == location_id)).scalars().all()
     # The employees, plus the manager, who works shifts too
     assert len(employee_ids) == len(demo_service._EMPLOYEES) + 1
