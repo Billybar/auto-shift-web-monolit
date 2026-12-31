@@ -1086,7 +1086,7 @@ def test_publishing_freezes_the_default_long_shifts(client, db_session):
 
 
 def test_an_import_keeps_saved_and_default_long_shifts(client, db_session):
-    """The external systems know nothing about long shifts. A cell the import blocks shows none."""
+    """A source without long shifts (an HTML export, Mishmarot) keeps them. A cell the import blocks shows none."""
     location, reception, guard, evening, employee = _twin_mornings(db_session)
     on_defaults = make_employee(db_session, location)
     employee.yalam_id, on_defaults.yalam_id = "1", "2"

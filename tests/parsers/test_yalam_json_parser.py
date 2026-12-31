@@ -3,7 +3,7 @@ from datetime import date
 from pathlib import Path
 
 from app.core.enums import ConstraintType
-from app.parsers.yalam_parser import parse_yalam_json, yalam_json_names
+from app.parsers.yalam_parser import parse_yalam_json, yalam_json_long_shifts, yalam_json_names
 
 CANT = ConstraintType.CANNOT_WORK
 WANT = ConstraintType.PREFER_TO
@@ -40,7 +40,7 @@ def test_real_answer_maps_requests_and_fixed_constraints():
         (0, 1, CANT), (0, 2, CANT), (1, 1, CANT), (1, 2, CANT), (2, 1, CANT), (2, 2, CANT),
         (3, 1, CANT), (3, 2, CANT), (4, 1, CANT), (4, 2, CANT), (5, 2, CANT), (6, 2, CANT),
     ]
-    # Requests of type 3 (drawn as empty cells) are skipped: day 2 and day 3 keep only their evening
+    # Requests of type 3 (long shifts) aren't constraints: day 2 and day 3 keep only their evening
     assert parsed["90008"] == [
         (0, 0, CANT), (0, 1, WANT), (0, 2, CANT), (1, 0, CANT), (1, 1, CANT), (1, 2, WANT),
         (2, 2, CANT), (3, 2, CANT), (4, 0, CANT), (4, 1, WANT), (4, 2, CANT),
@@ -84,6 +84,25 @@ def test_a_non_numeric_code_is_kept():
     employee = _employee(code=" A-17 ", requests=[(1, 1, 2)])
 
     assert parse_yalam_json([employee], [], WEEK) == {"A-17": [(0, 0, CANT)]}
+
+
+def test_real_answer_maps_long_shifts():
+    employees = json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+    parsed = yalam_json_long_shifts(employees)
+
+    assert len(parsed) == 18
+    assert {code: marks for code, marks in parsed.items() if marks} == {
+        "90008": [(2, 0), (2, 1), (3, 0), (3, 1)],
+        "90017": [(1, 0), (4, 0)],
+    }
+
+
+def test_long_shifts_out_of_range_repeated_or_without_a_code_are_skipped():
+    employee = _employee(requests=[(7, 3, 3), (1, 1, 3), (1, 1, 3), (8, 1, 3), (1, 4, 3), ("x", 1, 3), (2, 1, 1)])
+    no_code = _employee(code="  ", emp_id=1002, requests=[(1, 1, 3)])
+
+    assert yalam_json_long_shifts([employee, no_code]) == {"90001": [(0, 0), (6, 2)]}
 
 
 def test_names_are_read_by_code_and_empty_ones_left_out():

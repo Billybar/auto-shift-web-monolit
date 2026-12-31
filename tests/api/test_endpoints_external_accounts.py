@@ -8,8 +8,10 @@ from app.core import config
 from app.core.credentials_crypto import decrypt_secret, encrypt_secret
 from app.core.enums import ConstraintSource, ErrorCode
 from app.core.errors import AppError
-from app.core.models import ExternalAccount, Location, User, WeeklyConstraint, WeeklyNote
-from app.services import constraints_sync_service
+from app.core.models import (
+    EmployeeDefaultLongShift, ExternalAccount, Location, User, WeeklyConstraint, WeeklyLongShift, WeeklyNote,
+)
+from app.services import constraints_sync_service, default_constraints_service
 from main import app
 from tests.factories import employee_user, login_as, make_employee, make_location, make_shift
 from tests.fake_yalam import MASKED_PHONE, PASSWORD, SMS_CODE, USERNAME, FakeYalam, reset_yalam_sessions
@@ -266,6 +268,56 @@ def test_sync_imports_the_week_with_absences_and_reports_unlinked_codes(client, 
     account = db_session.execute(select(ExternalAccount)).scalar_one()
     db_session.refresh(account)
     assert account.last_synced_at is not None
+
+
+def test_sync_replaces_the_long_shifts_of_the_week(client, db_session, yalam):
+    """
+    Yalam's "can work long" marks replace the week's saved and default ones, on every row of the slot's
+    category. A cell that a fixed constraint or an absence blocks gets none, and other weeks stay.
+    """
+    location = _with_unit(make_location(db_session))
+    morning = make_shift(db_session, location, "בוקר", "07:00", "15:00").constraint_group_id
+    second_morning = make_shift(db_session, location, "בוקר 2", "08:00", "16:00").constraint_group_id
+    night = make_shift(db_session, location, "לילה", "23:00", "07:00").constraint_group_id
+    marked, cleared, on_defaults = (make_employee(db_session, location) for _ in range(3))
+    marked.yalam_id, cleared.yalam_id, on_defaults.yalam_id = "90001", "90002", "90003"
+    week = default_constraints_service.week_start_of(datetime.date.today()) + datetime.timedelta(days=7)
+    next_week = week + datetime.timedelta(days=7)
+    db_session.add_all([
+        WeeklyLongShift(employee_id=marked.id, group_id=night, date=week + datetime.timedelta(days=5)),
+        WeeklyLongShift(employee_id=cleared.id, group_id=night, date=week),
+        WeeklyLongShift(employee_id=cleared.id, group_id=night, date=next_week),
+        EmployeeDefaultLongShift(employee_id=on_defaults.id, group_id=morning, day_of_week=1),
+    ])
+    user = _scheduler(db_session, [location])
+    _account(db_session, user)
+    db_session.commit()
+    login_as(app, user)
+
+    yalam.employees = [
+        # Long: Sunday morning, Monday night (fixed), Tuesday night (absent)
+        _employee_row("90001", 1001, requests=[(1, 1, 3), (2, 3, 3), (3, 3, 3)], fixed=[(2, 3)]),
+        _employee_row("90002", 1002, requests=[(1, 1, 2)]),
+        _employee_row("90003", 1003, requests=[(4, 3, 3)]),  # Only a long mark: they did submit
+    ]
+    tuesday = f"{week + datetime.timedelta(days=2)}T00:00:00.000Z"
+    yalam.absences = [{"EmpUniqID": 1001, "StartDate": tuesday, "EndDate": tuesday, "Kind": "ח", "Caption": ""}]
+
+    response = client.post("/api/constraints/import-sync", json={
+        "source": "yalam", "location_id": location.id, "start_of_week": str(week),
+    })
+
+    assert response.status_code == 200
+    assert response.json()["no_constraints_employees"] == []
+    stored = {
+        (row.employee_id, row.group_id, row.date)
+        for row in db_session.execute(select(WeeklyLongShift)).scalars()
+    }
+    assert stored == {
+        (marked.id, morning, week), (marked.id, second_morning, week),
+        (cleared.id, night, next_week),
+        (on_defaults.id, night, week + datetime.timedelta(days=3)),
+    }
 
 
 def test_no_db_transaction_is_open_while_yalam_answers(client, db_session, yalam):

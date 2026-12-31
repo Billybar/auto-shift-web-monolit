@@ -99,8 +99,11 @@ def parse_yalam_html_names(html_content: str) -> Dict[str, str]:
 
 # Yalam's JSON API (the sync, app/integrations/yalam_client.py) gives each mark as numbers:
 # a day 1-7 (Sunday to Saturday) and a time zone 1-3 (בוקר / צהריים / ערב), the slots above plus one.
-# A request is 2 = cannot work or 1 = wants to; Yalam draws type 3 as an empty cell, so it's skipped.
+# A request is 2 = cannot work, 1 = wants to, or 3 = can work a long shift ("יכול משמרת ארוכה"). The last
+# is consent, not a constraint: yalam_json_long_shifts reads it. (The page behind the HTML export draws
+# it as an empty cell, so parse_yalam_html can't see it.)
 REQUEST_TYPE_TO_TYPE = {2: ConstraintType.CANNOT_WORK, 1: ConstraintType.PREFER_TO}
+LONG_SHIFT_REQUEST_TYPE = 3
 _SLOTS = range(3)
 
 
@@ -176,6 +179,26 @@ def parse_yalam_json(
     constraints_count = sum(len(c) for c in employee_constraints.values())
     logger.info(f"Extracted {constraints_count} constraints for {len(employee_constraints)} employees from Yalam.")
     return employee_constraints
+
+
+def yalam_json_long_shifts(employees: List[dict]) -> Dict[str, List[Tuple[int, int]]]:
+    """
+    The long-shift marks of Yalam's constraints-overview answer: employee code -> [(day_index, shift_slot)],
+    for the codes parse_yalam_json reads. An employee without marks gets an empty list. A mark may sit on a
+    slot that a fixed constraint or an absence blocks; the import leaves those out.
+    """
+    long_shifts: Dict[str, List[Tuple[int, int]]] = {}
+    for employee in employees:
+        code = str(employee.get("Code") or "").strip()
+        if not code:
+            continue
+        keys = {
+            _slot_key(request.get("dayIndex"), request.get("timeZone"))
+            for request in employee.get("requests") or []
+            if request.get("requestType") == LONG_SHIFT_REQUEST_TYPE
+        }
+        long_shifts[code] = sorted(key for key in keys if key is not None)
+    return long_shifts
 
 
 def yalam_json_names(employees: List[dict]) -> Dict[str, str]:

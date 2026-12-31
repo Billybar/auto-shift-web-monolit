@@ -33,7 +33,8 @@ def _apply_constraints_to_db(
         valid_constraints: Dict[int, List[tuple]],
         start_of_week: date,
         location_id: int,
-        notes: Optional[Dict[int, Optional[str]]] = None
+        notes: Optional[Dict[int, Optional[str]]] = None,
+        long_shifts: Optional[Dict[int, List[Tuple[int, int]]]] = None,
 ) -> None:
     """
     Writes the import (flushes; the caller commits):
@@ -42,7 +43,9 @@ def _apply_constraints_to_db(
     2. Deletes existing constraints for the specific week and employees, on this location's board.
     3. Inserts the new constraints. When a group gets two types on one date (it mixes categories),
        cannot-work wins.
-    4. Marks the week submitted for every employee in the file; if notes were provided, sets the
+    4. Replaces the week's long-shift marks with long_shifts, when given: employee -> (day index, shift
+       slot) pairs, mapped to groups the same way. A cell the import blocks gets none.
+    5. Marks the week submitted for every employee in the file; if notes were provided, sets the
        weekly notes of those employees for the week (an empty note clears it).
     """
     if not valid_constraints:
@@ -78,11 +81,12 @@ def _apply_constraints_to_db(
     employee_ids = list(valid_constraints.keys())
     end_of_week = start_of_week + timedelta(days=6)
 
-    # The external systems know nothing about long shifts: saved marks stay, and a week that still uses
-    # the defaults keeps its default ones
-    default_constraints_service.keep_default_long_shifts(
-        db, employee_ids, default_constraints_service.week_start_of(start_of_week)
-    )
+    # A source without long shifts (an HTML export, Mishmarot): saved marks stay, and a week that still
+    # uses the defaults keeps its default ones
+    if long_shifts is None:
+        default_constraints_service.keep_default_long_shifts(
+            db, employee_ids, default_constraints_service.week_start_of(start_of_week)
+        )
 
     # 2. Delete existing constraints ONLY for the current week, the employees in the file and
     # this location's board (rows kept as history in a group without shifts stay)
@@ -131,7 +135,24 @@ def _apply_constraints_to_db(
     if new_constraints:
         db.bulk_save_objects(new_constraints)
 
-    # 5. The week is submitted for every employee in the file (it stops using their defaults).
+    # 5. Long shifts, when the source has them, are mirrored like the constraints
+    if long_shifts is not None:
+        board_groups = set(group_of_shift.values())
+        for emp_id in employee_ids:
+            wanted = {
+                (group_id, start_of_week + timedelta(days=day_index))
+                for day_index, shift_slot in long_shifts.get(emp_id, [])
+                for group_id in groups_by_category.get(SLOT_CATEGORIES.get(shift_slot), [])
+            }
+            default_constraints_service.replace_long_shifts(
+                db, emp_id, start_of_week, end_of_week, board_groups,
+                [
+                    (group_id, on_date) for group_id, on_date in wanted
+                    if types_by_key.get((emp_id, group_id, on_date)) != ConstraintType.CANNOT_WORK
+                ],
+            )
+
+    # 6. The week is submitted for every employee in the file (it stops using their defaults).
     # Mishmarot also mirrors the weekly notes: each employee's note is set, or cleared when empty.
     notes = notes or {}
     default_constraints_service.mark_submitted(db, set(employee_ids) - set(notes), start_of_week)
@@ -249,13 +270,16 @@ def import_parsed_constraints(
         start_of_week: date,
         location_id: int,
         external_names: Optional[Dict[str, str]] = None,
+        parsed_long_shifts: Optional[Dict[str, List[Tuple[int, int]]]] = None,
 ) -> dict:
     """
     Writes constraints already read from an external system (a parsed export, or the Yalam sync):
     matches each external employee ID to an employee of the location and replaces their week.
     `parsed_data` maps external ID -> [(day_index, shift_slot[, constraint_type])]; `parsed_notes`, when
     given, maps external ID -> weekly note; `external_names` maps external ID -> the name the system
-    shows, to name the unmatched employees in the result. Matched employees with no marks at all are
+    shows, to name the unmatched employees in the result. `parsed_long_shifts`, when given, maps external
+    ID -> [(day_index, shift_slot)] the employee can work long, and replaces the week's long-shift marks;
+    None (the source doesn't have them) keeps the marks as they are. Matched employees with no marks at all are
     listed as `no_constraints_employees`. Flushes; the caller commits. Returns the import result.
     """
     # 2. Fetch external-to-internal ID mapping based on the source, with each employee's name
@@ -287,6 +311,7 @@ def import_parsed_constraints(
     valid_constraints = {}
     missing_employees = []
     no_constraints_employees = []
+    valid_long_shifts: Optional[Dict[int, List[Tuple[int, int]]]] = None if parsed_long_shifts is None else {}
     external_names = external_names or {}
 
     # 3. Cross-reference parsed external IDs with the mapping
@@ -295,8 +320,11 @@ def import_parsed_constraints(
             # We found the external ID! Get the real internal DB ID.
             internal_id = ext_to_internal_map[ext_id]
             valid_constraints[internal_id] = constraints
+            employee_long_shifts = (parsed_long_shifts or {}).get(ext_id, [])
+            if valid_long_shifts is not None:
+                valid_long_shifts[internal_id] = employee_long_shifts
             # Nothing marked in the system for the week: often an employee who didn't submit
-            if not constraints:
+            if not constraints and not employee_long_shifts:
                 no_constraints_employees.append({
                     "employee_id": internal_id,
                     "name": name_by_internal.get(internal_id) or external_names.get(ext_id),
@@ -321,7 +349,7 @@ def import_parsed_constraints(
         }
 
     # 4. Apply the database updates (the caller commits)
-    _apply_constraints_to_db(db, valid_constraints, start_of_week, location_id, valid_notes)
+    _apply_constraints_to_db(db, valid_constraints, start_of_week, location_id, valid_notes, valid_long_shifts)
 
     imported_notes_count = sum(1 for note in (valid_notes or {}).values() if note)
 

@@ -230,8 +230,8 @@ def keep_default_long_shifts(db: Session, employee_ids: Iterable[int], week_star
     """
     Saves the default long-shift marks as rows of the week, for the employees whose week still uses
     the defaults. Call it before anything decides the week (saving marks, mark_submitted) without
-    saying what its long shifts are: publishing, an import, or a save from a client that doesn't
-    send them. Doesn't commit.
+    saying what its long shifts are: publishing, an import from a source without them (HTML,
+    Mishmarot), or a save from a client that doesn't send them. Doesn't commit.
     """
     employee_ids = set(employee_ids)
     week_end = week_start + timedelta(days=6)
