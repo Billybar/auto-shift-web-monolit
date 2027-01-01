@@ -286,12 +286,15 @@ class ShiftOptimizer:
         result.status = 'FEASIBLE'
 
         # --- Phase 2: best quality without missing more, leaving more slots empty or adding long cards ---
+        # Counted before the bounds below: one whose two sides are numbers adds a constant variable, and
+        # phase 1's value for it is garbage that can invalidate the whole model when given as a hint
+        solved_variables = len(model.proto.variables)
         model.add(total_short <= min_short)
         model.add(relaxation <= min_relaxation)
         if most_long:
             model.add(long_cards <= min_long)
         model.clear_hints()
-        for index in range(len(model.proto.variables)):
+        for index in range(solved_variables):
             var = model.get_int_var_from_proto_index(index)
             model.add_hint(var, phase1.value(var))
         model.minimize(penalty)

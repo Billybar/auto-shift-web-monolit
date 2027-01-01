@@ -427,3 +427,32 @@ def test_nothing_cut_is_always_proven(monkeypatch):
 
     assert result.lowered_min_shifts == []
     assert result.min_shifts_cut_proven is True
+
+
+def test_phase_two_gets_no_hint_for_a_variable_phase_one_did_not_solve(monkeypatch):
+    """
+    The bounds of phase 2 can add a constant variable. Phase 1 has no value for it, and asking returns
+    garbage: INT64_MIN as a hint makes OR-Tools reject the whole model, which left phase 1's schedule.
+    """
+    original_solve, original_value = cp_model.CpSolver.solve, cp_model.CpSolver.value
+    variable_counts = []
+
+    def solve_and_count(self, model, *args, **kwargs):
+        variable_counts.append(len(model.proto.variables))
+        return original_solve(self, model, *args, **kwargs)
+
+    def value(self, expression):
+        if isinstance(expression, cp_model.IntVar) and expression.index >= len(self.response_proto.solution):
+            return -2 ** 63  # What OR-Tools returns now and then, here every time
+        return original_value(self, expression)
+
+    monkeypatch.setattr(cp_model.CpSolver, "solve", solve_and_count)
+    monkeypatch.setattr(cp_model.CpSolver, "value", value)
+
+    # No weekly minimum and no clashing marks: the relaxation is the constant 0
+    result = solve(_employees(1), SHIFTS, {(1, 0): 1, (2, 0): 1}, weights=LocationWeights(**QUIET), num_days=1)
+
+    phase1_count, phase2_count = variable_counts
+    assert phase2_count > phase1_count, "phase 2 added no variable, so this test checks nothing"
+    assert result.status == "OPTIMAL"
+    assert worked(result, 1) == 1
